@@ -1,0 +1,20 @@
+# Drawing and output files | 图纸与输出文件
+*.dwg
+*.dxf
+*.pdf
+PDF_out/
+merged.pdf
+
+# CAD backup and lock files | CAD 备份与锁定文件
+*.bak
+*.dwl
+*.dwl2
+*.sv$
+
+# Python | Python
+__pycache__/
+*.pyc
+
+# OS files | 系统文件
+.DS_Store
+Thumbs.db

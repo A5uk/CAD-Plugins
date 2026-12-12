@@ -36,6 +36,12 @@ HBDWG merge and unify → save the DWG → HBPDF export pages → `merge_pdf.py`
 - 插件文件为 UTF-8 编码，中文注释与提示可直接在 GitHub 上阅读。
 - Plugin files are encoded in UTF-8 so Chinese comments and prompts render correctly on GitHub.
 
+## 版本说明 | Version Notes
+
+插件版本为开发过程中的内部迭代。早期版本存在一些问题，请勿使用，尤其是 HBDWG v3 的 `HBTY` 命令。当前 HBDWG v4 为无明显问题的可用版本，HBPDF 当前版本为 v2。
+
+Plugin versions are internal iterations from development. Earlier versions had known issues and should not be used, especially the `HBTY` command in HBDWG v3. HBDWG v4 is the current version with no obvious known issues; HBPDF is currently at v2.
+
 ## 许可证 | License
 
 本仓库的插件由 Claude 辅助编写，采用 [MIT 许可证](LICENSE)：任何人都可以自由使用、修改和分发，只需保留版权与许可声明。
