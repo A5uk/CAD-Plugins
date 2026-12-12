@@ -17,6 +17,12 @@ A personal collection of CAD plugins, mainly AutoLISP / Visual LISP tools for Au
 
 Download the plugin's `.lsp` file and load it in CAD with the `APPLOAD` command, or drag the file into the CAD window. Then run the commands described in each plugin's README.
 
+## 推荐流程 | Recommended Workflow
+
+HBDWG 合并并统一标注 → 保存 DWG → HBPDF 导出各页 → `merge_pdf.py` 合并成一个 PDF
+
+HBDWG merge and unify → save the DWG → HBPDF export pages → `merge_pdf.py` merge into one PDF
+
 ## 说明 | Notes
 
 - 插件文件为 UTF-8 编码，中文注释与提示可直接在 GitHub 上阅读。

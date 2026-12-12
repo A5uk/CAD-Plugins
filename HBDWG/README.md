@@ -1,10 +1,18 @@
-# HBDWG 图纸合并 | HBDWG DWG Merge
+# HBDWG 图纸合并 | HBDWG Merge DWGs and Unify Dimensions
 
-## 功能 | Description
+## 作用 | Purpose
 
-**中文：** CAD 插件，可选择比例不同的 DWG 文件，汇总合并到一个 DWG 文件当中。合并时每张图的标注字高会跟着它自己的折弯注释走，避免不同比例图纸合并后标注大小不一致。
+把一个文件夹里的所有 DWG 合并到当前图纸，按网格排列，每张图上方标注文件名。
+Merges all DWGs in a folder into the current drawing, arranged in a grid, with the file name above each one.
 
-**English:** A CAD plugin that merges DWG files of different scales into a single DWG file. During the merge, each drawing's dimension text height follows its own bend annotation, so dimensions stay consistent even when drawings use different scales.
+每张图的标注统一成同一种样式（同一图层、颜色、字体、箭头），字高跟随该图自己的折弯注释，所以和各自图框比例相符。
+Dimensions get one common style (same layer, color, font, arrows). Text height follows each drawing's own bend notes, so it fits that drawing's frame scale.
+
+尺寸数值、公差、前后缀、手改的标注文字都保留。源文件不会被修改。
+Dimension values, tolerances, prefixes/suffixes and manually edited dimension text are preserved. Source files are never modified.
+
+不同文件里同名的图块、文字样式、标注样式会自动改名，避免互相覆盖。
+Same-named blocks, text styles and dimension styles from different files are renamed automatically so they don't overwrite each other.
 
 ## 适用软件 | Compatibility
 
@@ -14,17 +22,42 @@ AutoCAD / ZWCAD / GstarCAD with Visual LISP support.
 
 ## 命令 | Commands
 
-| 命令 Command | 作用 Description |
+| 命令 Command | 用途 Use |
 | --- | --- |
-| `HBDWG` | 合并文件夹里的 DWG，每张图的标注字高跟着它自己的折弯注释。Merge the DWG files in a folder, with each drawing's dimension text height following its own bend annotation. |
-| `HBPP` | 手动匹配：点一个参照文字，再框选标注。Manual matching: pick a reference text, then select dimensions by window. |
+| `HBDWG` | 合并并统一标注 / Merge and unify |
+| `HBPP` | 在已有图上手动匹配 / Manual match on an existing drawing |
+
+## 用法 | Steps (HBDWG)
+
+1. 新建一张空白公制图纸，图里有内容时脚本会拒绝运行。
+   Create a blank metric drawing. The command refuses to run if the drawing already has content.
+2. `APPLOAD` 加载 `HBDWG_v4.lsp`，输入 `HBDWG`。
+   Load `HBDWG_v4.lsp` with `APPLOAD`, then type `HBDWG`.
+3. 选中文件夹里任意一个 DWG，脚本会处理该文件夹里的全部 DWG。
+   Pick any one DWG in the folder; all DWGs in that folder are processed.
+4. 输入“标注字高 = 折弯注释字高 × 倍数”，回车为 1.0。
+   Enter the multiplier for "dimension text height = bend-note height × factor"; Enter = 1.0.
+5. 输入每行放几张图，回车为 5。
+   Enter how many drawings per row; Enter = 5.
+6. 看命令行结尾列出的“请检查”文件，例如没找到折弯注释的图。
+   Check the files listed at the end under "请检查" (to check), e.g. drawings with no bend notes found.
+
+## 用法 | Steps (HBPP)
+
+某张图的标注大小不对时：先点一条这张图的折弯注释，再框选这张图里的标注。
+If one drawing's dimension size is off: click one bend note of that drawing, then window-select its dimensions.
+
+## 注意 | Notes
+
+- 只合并模型空间，布局里的内容不会带过来。
+  Model space only; layout (paper space) content is not brought in.
+- 折弯注释按“带角度，并且带上、下、折、UP 或 DOWN 的短文字”识别。
+  Bend notes are recognized as short text containing an angle plus 上/下/折/UP/DOWN.
+- 一次 `U` 可以撤销整个合并。
+  One `U` undoes the whole merge.
+- 不要使用旧版本，尤其是 v3 的 `HBTY`。
+  Do not use older versions, especially `HBTY` from v3.
 
 ## 文件 | Files
 
 - `HBDWG_v4.lsp` — 插件本体 v4 | Plugin file, v4
-
-## 操作方式 | How to Use
-
-详细操作步骤待补充。
-
-Detailed operating instructions to be added.
