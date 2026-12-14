@@ -8,8 +8,8 @@ A personal collection of CAD plugins, mainly AutoLISP / Visual LISP tools for Au
 
 | 插件 Plugin | 功能 Description | 版本 Version |
 | --- | --- | --- |
-| [HBDWG 图纸合并](HBDWG/) | 将不同比例的 DWG 文件汇总合并到一个 DWG 文件中，并按每张图自身的折弯注释调整标注字高。Merge DWG files of different scales into a single DWG file, adjusting dimension text height based on each drawing's own bend annotation. | v4 |
-| [HBPDF 工程图导出 PDF](HBPDF/) | 自动识别 DWG 模型空间里的工程图图框，逐张导出为 PDF，并生成合并 PDF 的 Python 脚本。Automatically detect drawing frames in DWG model space, export each drawing as a PDF, and generate a Python script to merge the PDFs. | v2 |
+| [HBDWG 图纸合并](HBDWG/) | 将不同比例的 DWG 文件汇总合并到一个 DWG 文件中，并按每张图自身的折弯注释调整标注字高，图框可按顶边/底边/中线对齐。Merge DWG files of different scales into a single DWG file, adjusting dimension text height based on each drawing's own bend annotation, with frames aligned by top/bottom/center. | v5 |
+| [HBPDF 工程图导出 PDF](HBPDF/) | 自动识别 DWG 模型空间里的工程图图框，逐张导出为 PDF（手动点的框会自动收紧到图框边缘），并生成合并 PDF 的 Python 脚本。Automatically detect drawing frames in DWG model space, export each drawing as a PDF (manually clicked frames are tightened to the frame edges), and generate a Python script to merge the PDFs. | v5 |
 
 ## 下载 | Download
 
@@ -38,9 +38,9 @@ HBDWG merge and unify → save the DWG → HBPDF export pages → `merge_pdf.py`
 
 ## 版本说明 | Version Notes
 
-插件版本为开发过程中的内部迭代。早期版本存在一些问题，请勿使用，尤其是 HBDWG v3 的 `HBTY` 命令。当前 HBDWG v4 为无明显问题的可用版本，HBPDF 当前版本为 v2。
+插件版本为开发过程中的内部迭代。早期版本存在一些问题，请勿使用，尤其是 HBDWG v3 的 `HBTY` 命令。当前 HBDWG 与 HBPDF 均为 v5。
 
-Plugin versions are internal iterations from development. Earlier versions had known issues and should not be used, especially the `HBTY` command in HBDWG v3. HBDWG v4 is the current version with no obvious known issues; HBPDF is currently at v2.
+Plugin versions are internal iterations from development. Earlier versions had known issues and should not be used, especially the `HBTY` command in HBDWG v3. HBDWG and HBPDF are both currently at v5.
 
 ## 许可证 | License
 

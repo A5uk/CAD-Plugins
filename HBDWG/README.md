@@ -2,8 +2,8 @@
 
 ## 作用 | Purpose
 
-把一个文件夹里的所有 DWG 合并到当前图纸，按网格排列，每张图上方标注文件名。
-Merges all DWGs in a folder into the current drawing, arranged in a grid, with the file name above each one.
+把一个文件夹里的所有 DWG 合并到当前图纸，按行排列，每张图上方标注文件名。不同高度的图框可按顶边、底边或中线对齐到同一条水平线，文件名在每行的同一高度。
+Merges all DWGs in a folder into the current drawing, arranged in rows, with the file name above each one. Frames of different heights can be aligned by their top edges, bottom edges, or center lines on one horizontal line, with file names at one height above each row.
 
 每张图的标注统一成同一种样式（同一图层、颜色、字体、箭头），字高跟随该图自己的折弯注释，所以和各自图框比例相符。
 Dimensions get one common style (same layer, color, font, arrows). Text height follows each drawing's own bend notes, so it fits that drawing's frame scale.
@@ -31,16 +31,18 @@ AutoCAD / ZWCAD / GstarCAD with Visual LISP support.
 
 1. 新建一张空白公制图纸，图里有内容时脚本会拒绝运行。
    Create a blank metric drawing. The command refuses to run if the drawing already has content.
-2. `APPLOAD` 加载 `HBDWG_v4.lsp`，输入 `HBDWG`。
-   Load `HBDWG_v4.lsp` with `APPLOAD`, then type `HBDWG`.
+2. `APPLOAD` 加载 `HBDWG_v5.lsp`，输入 `HBDWG`。
+   Load `HBDWG_v5.lsp` with `APPLOAD`, then type `HBDWG`.
 3. 选中文件夹里任意一个 DWG，脚本会处理该文件夹里的全部 DWG。
    Pick any one DWG in the folder; all DWGs in that folder are processed.
 4. 输入“标注字高 = 折弯注释字高 × 倍数”，回车为 1.0。
    Enter the multiplier for "dimension text height = bend-note height × factor"; Enter = 1.0.
 5. 输入每行放几张图，回车为 5。
    Enter how many drawings per row; Enter = 5.
-6. 看命令行结尾列出的“请检查”文件，例如没找到折弯注释的图。
-   Check the files listed at the end under "请检查" (to check), e.g. drawings with no bend notes found.
+6. 选择图框对齐方式：`Top` 顶边对齐（回车默认）、`Bottom` 底边对齐、`Center` 中线对齐。没识别到图框的文件按整体外框对齐。
+   Choose frame alignment: `Top` (Enter, default), `Bottom`, or `Center`. Files whose frame is not found are aligned by their overall extents.
+7. 看命令行结尾列出的“请检查”文件，例如没找到折弯注释、没识别到图框的图。
+   Check the files listed at the end under "请检查" (to check), e.g. drawings with no bend notes or no frame found.
 
 ## 用法 | Steps (HBPP)
 
@@ -60,4 +62,4 @@ If one drawing's dimension size is off: click one bend note of that drawing, the
 
 ## 文件 | Files
 
-- `HBDWG_v4.lsp` — 插件本体 v4 | Plugin file, v4
+- `HBDWG_v5.lsp` — 插件本体 v5 | Plugin file, v5

@@ -1,4 +1,4 @@
-﻿;;; HBPDF.lsp v2   命令: HBPDF
+﻿;;; HBPDF.lsp v5   命令: HBPDF
 ;;; 自动识别模型空间里的图框, 每个图框导出一页 PDF (001.pdf, 002.pdf ...),
 ;;; 并在输出文件夹里生成 merge_pdf.py, 用来把它们合并成一个 merged.pdf
 ;;; 适用: AutoCAD (需要 "DWG To PDF.pc3" 打印机)
@@ -155,6 +155,41 @@
 (defun hp:auto (minside rlo rhi anyblock)
   (setq *hp:minside* minside *hp:rlo* rlo *hp:rhi* rhi *hp:anyblock* anyblock)
   (hp:outermost (vl-remove-if-not 'hp:ok (hp:candidates)) 1.0))
+
+;; 一个对象的外框 (直线和多段线直接读坐标, 速度快)
+(defun hp:ent-bbox (e / d et pts)
+  (setq d (entget e) et (cdr (assoc 0 d)))
+  (cond
+    ((= et "LINE")
+      (setq pts (list (cdr (assoc 10 d)) (cdr (assoc 11 d)))))
+    ((= et "LWPOLYLINE")
+      (setq pts (mapcar 'cdr (vl-remove-if-not '(lambda (x) (= (car x) 10)) d)))))
+  (if pts
+    (list (apply 'min (mapcar 'car pts)) (apply 'min (mapcar 'cadr pts))
+          (apply 'max (mapcar 'car pts)) (apply 'max (mapcar 'cadr pts)))
+    (hp:bbox (vlax-ename->vla-object e))))
+
+;; 手动点的框通常点得偏松, 导出会四周留白:
+;; 收紧到框里面对象的实际外框 (再留 0.3% 的余量)
+(defun hp:tighten (fr / ss i b x1 y1 x2 y2 pad)
+  (if (setq ss (ssget "_W" (list (nth 0 fr) (nth 1 fr)) (list (nth 2 fr) (nth 3 fr))
+                      '((0 . "LINE,LWPOLYLINE,POLYLINE,INSERT"))))
+    (progn
+      (repeat (setq i (sslength ss))
+        (setq i (1- i))
+        (if (setq b (hp:ent-bbox (ssname ss i)))
+          (setq x1 (if x1 (min x1 (nth 0 b)) (nth 0 b))
+                y1 (if y1 (min y1 (nth 1 b)) (nth 1 b))
+                x2 (if x2 (max x2 (nth 2 b)) (nth 2 b))
+                y2 (if y2 (max y2 (nth 3 b)) (nth 3 b)))))
+      (if (and x1
+               (>= (* (- x2 x1) (- y2 y1))
+                   (* 0.5 (- (nth 2 fr) (nth 0 fr)) (- (nth 3 fr) (nth 1 fr)))))
+        (progn
+          (setq pad (* 0.003 (max (- x2 x1) (- y2 y1))))
+          (list (- x1 pad) (- y1 pad) (+ x2 pad) (+ y2 pad)))
+        fr))
+    fr))
 
 ;; 排序: 从上到下, 同一行从左到右
 (defun hp:cy (f) (/ (+ (nth 1 f) (nth 3 f)) 2.0))
@@ -353,6 +388,10 @@
       (setq fr (cons (list (min (car p1) (car p2)) (min (cadr p1) (cadr p2))
                            (max (car p1) (car p2)) (max (cadr p1) (cadr p2)))
                      fr))))
+  (if fr
+    (progn
+      (princ "\n正在把手动框收紧到图框边缘 ...")
+      (setq fr (mapcar 'hp:tighten fr))))
   (if (null fr)
     (progn
       (princ "\n正在识别图框 ...")
@@ -410,5 +449,5 @@
                                           (reverse bad))))))))))
   (princ))
 
-(princ "\nHBPDF v4 已加载, 输入 HBPDF 运行。")
+(princ "\nHBPDF v5 已加载, 输入 HBPDF 运行。")
 (princ)
