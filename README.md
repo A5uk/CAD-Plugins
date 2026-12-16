@@ -7,8 +7,8 @@
 | `HBDWG.lsp` (v9) | `HBDWG`, `HBPP`, `HBFLAT` | Merge DWGs (optional subfolders / append mode), unify dimensions, detect & align mixed-size frames, copy clean 1:1 white-line flat patterns + material line below each frame, mark warnings on non-plotting layers, export `HBDWG_BOM.csv` / 合并 DWG（支持子文件夹与追加模式）、统一标注、识别并对齐不同大小图框、在图框下方复制干净的 1:1 白线展开图及材质行、在不打印图层标记图框与异常、导出 `HBDWG_BOM.csv` 明细表 |
 | `HBPDF.lsp` (v8) | `HBPDF` | Read `HB_PDF_FRAME` (or auto-detect mixed-size frames), natively publish one multi-page pure B&W borderless A4 PDF without Python (or export split pages) / 优先读取 `HB_PDF_FRAME`（或独立识别大小混排图框），免 Python 原生直出高清纯黑白无边距 A4 多页 PDF（也支持逐页导出） |
 
-**Encoding / 编码:** the `.lsp` files in the repository root and in `utf8/` are **UTF-8 (with BOM)** — for AutoCAD 2021+ (`LISPSYS = 1` / `2`) and non-Chinese locales. On a Chinese-locale AutoCAD with `LISPSYS = 0`, convert the file to GBK (ANSI) first, otherwise Chinese prompts will garble.
-仓库根目录与 `utf8/` 目录的 `.lsp` 均为 **UTF-8（带 BOM）** 编码，适用于 AutoCAD 2021+（`LISPSYS = 1` / `2`）及其他语言系统；中文系统 AutoCAD 若 `LISPSYS = 0`，请先把文件转成 GBK (ANSI) 再加载，否则中文提示会乱码。
+**Encoding / 编码:** the `.lsp` files in the repository root and in `utf8/` are **UTF-8 (with BOM)** — for AutoCAD 2021+ (`LISPSYS = 1` / `2`) and non-Chinese locales. On a Chinese-locale AutoCAD with `LISPSYS = 0`, use the GBK (ANSI) builds in the `gbk/` folder instead, otherwise Chinese prompts will garble.
+仓库根目录与 `utf8/` 目录的 `.lsp` 均为 **UTF-8（带 BOM）** 编码，适用于 AutoCAD 2021+（`LISPSYS = 1` / `2`）及其他语言系统；中文系统 AutoCAD 若 `LISPSYS = 0`，请改用 `gbk/` 目录里的 GBK (ANSI) 版本，否则中文提示会乱码。
 
 ## Requirements / 环境
 
