@@ -1,9 +1,13 @@
 # Changelog / 更新日志
 
-`HBDWG` v1–v7 and `HBPDF` v1–v5 were developed with Claude in December 2026. `HBDWG` v8–v9 and `HBPDF` v6–v8 were iterated with Gemini and verified in live AutoCAD sessions.
-`HBDWG` v1–v7 与 `HBPDF` v1–v5 由 Claude 于 2026 年 12 月编写；`HBDWG` v8–v9 与 `HBPDF` v6–v8 由 Gemini 根据真实 AutoCAD 实测反馈持续迭代完善。
+`HBDWG` v1–v7 and `HBPDF` v1–v5 were developed with Claude in December 2026. `HBDWG` v8–v10 and `HBPDF` v6–v8 were iterated with Gemini and verified in live AutoCAD sessions.
+`HBDWG` v1–v7 与 `HBPDF` v1–v5 由 Claude 于 2026 年 12 月编写；`HBDWG` v8–v10 与 `HBPDF` v6–v8 由 Gemini 根据真实 AutoCAD 实测反馈持续迭代完善。
 
 ## HBDWG.lsp
+
+### v10
+- **Fixed** flat-pattern recognition on unbent flat laser-cut parts (e.g. curved plates with 2D view + 3D isometric view): replaced flat label distance bonus with continuous distance + horizontal alignment (X-overlap) scoring, added nearby-dimension and 2D circle/orthogonal-edge bonuses, and penalized 3D isometric projections (ellipses/splines without true circles), preventing the 3D isometric view from being copied instead of the 2D flat view. 修复无折弯平板零件误抓 3D 等轴测图问题：改用材质行精确距离 + 水平正对重叠加分，增加附近尺寸标注与 2D 真圆/正交边加分，并对含椭圆/样条且无真圆的 3D 等轴测投影扣分，稳抓 2D 展开视图。
+- **Changed** row alignment workflow: removed the frame-alignment prompt and locked every row to **frame bottom-aligned** on one horizontal baseline with all copied flat patterns (+ material lines) **top-aligned** along a single unified horizontal line below it, creating a clean gap for one-drag batch selection. 简化交互并优化排版：取消图框对齐方式询问，固定每行所有 DWG 图框底部对齐同一基准线，下方所有展开图与材质行统一顶端对齐到同一水平线，两类之间留出笔直空白带，方便一次拉框全选。
 
 ### v9
 - **Rewritten** frame detection: merges collinear horizontal/vertical segments (supporting frames broken by zone ticks), traverses nested blocks with 2D affine transforms, supports legacy `POLYLINE`, removes the fixed `100` minimum-size cutoff, and validates frames by visible-entity coverage (≥ 55%) so small frames are never missed and interior views in large assembly drawings are never mistaken for frames. 重写图框识别：支持共线边线合并（兼容图幅分区刻度打断边线）、支持嵌套图块仿射变换解析与旧式 `POLYLINE`，取消固定 `100` 尺寸下限，改用“可见图元覆盖率 ≥ 55%”校验，小图框不漏检、大图内部视图不误认。

@@ -4,11 +4,11 @@
 
 | File 文件 | Commands 命令 | Purpose 作用 |
 |---|---|---|
-| `HBDWG.lsp` (v9) | `HBDWG`, `HBPP`, `HBFLAT` | Merge DWGs (optional subfolders / append mode), unify dimensions, detect & align mixed-size frames, copy clean 1:1 white-line flat patterns + material line below each frame, mark warnings on non-plotting layers, export `HBDWG_BOM.csv` / 合并 DWG（支持子文件夹与追加模式）、统一标注、识别并对齐不同大小图框、在图框下方复制干净的 1:1 白线展开图及材质行、在不打印图层标记图框与异常、导出 `HBDWG_BOM.csv` 明细表 |
+| `HBDWG.lsp` (v10) | `HBDWG`, `HBPP`, `HBFLAT` | Merge DWGs (optional subfolders / append mode), unify dimensions, detect & bottom-align mixed-size frames on one line and top-align clean 1:1 white-line flat patterns + material lines uniformly below them, mark warnings on non-plotting layers, export `HBDWG_BOM.csv` / 合并 DWG（支持子文件夹与追加模式）、统一标注、识别不同大小图框并固定底部对齐、在图框下方统一顶端对齐复制干净的 1:1 白线展开图及材质行、在不打印图层标记图框与异常、导出 `HBDWG_BOM.csv` 明细表 |
 | `HBPDF.lsp` (v8) | `HBPDF` | Read `HB_PDF_FRAME` (or auto-detect mixed-size frames), natively publish one multi-page pure B&W borderless A4 PDF without Python (or export split pages) / 优先读取 `HB_PDF_FRAME`（或独立识别大小混排图框），免 Python 原生直出高清纯黑白无边距 A4 多页 PDF（也支持逐页导出） |
 
-**Encoding / 编码:** the `.lsp` files in the repository root and in `utf8/` are **UTF-8 (with BOM)** — for AutoCAD 2021+ (`LISPSYS = 1` / `2`) and non-Chinese locales. On a Chinese-locale AutoCAD with `LISPSYS = 0`, use the GBK (ANSI) builds in the `gbk/` folder instead, otherwise Chinese prompts will garble.
-仓库根目录与 `utf8/` 目录的 `.lsp` 均为 **UTF-8（带 BOM）** 编码，适用于 AutoCAD 2021+（`LISPSYS = 1` / `2`）及其他语言系统；中文系统 AutoCAD 若 `LISPSYS = 0`，请改用 `gbk/` 目录里的 GBK (ANSI) 版本，否则中文提示会乱码。
+**Encoding / 编码:** the `.lsp` files in the repository root are **GBK (ANSI)** — they load correctly in AutoCAD on a Chinese-locale Windows (or `LISPSYS = 0`), though GitHub will show Chinese comments garbled. The `utf8/` folder holds identical code in UTF-8 (with BOM) for reading, or for AutoCAD 2021+ (`LISPSYS = 1` / `2`) and non-Chinese locales.
+仓库根目录的 `.lsp` 是 **GBK (ANSI)** 编码，适用于中文系统 AutoCAD（或 `LISPSYS = 0`），在 GitHub 上预览中文注释会显示乱码；`utf8/` 目录里是内容相同的 UTF-8（带 BOM）版本，方便阅读，或用于 AutoCAD 2021+（`LISPSYS = 1` / `2`）及其他语言系统。
 
 ## Requirements / 环境
 
@@ -33,7 +33,6 @@ Load with `APPLOAD` (no installation). To load automatically, add the file to th
    - `是否包含子文件夹中的 DWG [Yes/No] <No>` — include subfolders recursively. 是否递归包含子文件夹。
    - `标注字高 = 折弯注释字高 x <1.00>` — dimension text height = the drawing's own bend-note height × factor. 标注字高 = 该图折弯注释字高 × 倍数。
    - `每行放几张图 <5>` — drawings per row. 每行放几张图。
-   - `图框对齐到同一条线 [Top/Bottom/Center] <Top>` — align frame top edges / bottom edges / center lines on one horizontal line. 图框顶边/底边/中线对齐到同一条水平线。
    - `在图框下方复制展开图 [Mat/Text/Geo/None] <Mat>`:
      - `Mat` (default): white-line flat pattern geometry + material/thickness/quantity line only (excludes bend lines, bend notes, dimensions, and title blocks). 默认模式：仅复制白线图形 + “材质/厚度/数量”文字行（自动过滤品红折弯线、折弯注释、标注与标题栏）。
      - `Text`: white-line geometry + all text/blocks inside the flat pattern + material line. 白线图形 + 展开图内文字与材质行。
@@ -64,8 +63,8 @@ Run `HBFLAT`, pick a frame (or enter `P` for two corners), choose `Mat` (white l
 ## HBPDF — publish pure B&W A4 PDF / 纯黑白无边距 A4 PDF 导出
 
 1. `APPLOAD` → `HBPDF.lsp`, then type `HBPDF`.
-2. If `HB_PDF_FRAME` exists (from `HBDWG` v9), press Enter to `Use` those exact frames directly; otherwise choose `Auto` (supports mixed-size frames & zone-split borders) or `Manual` (two corners per frame, auto-tightened).
-   若存在 `HBDWG` v9 生成的 `HB_PDF_FRAME` 图层，直接回车 `Use` 精准读取；也可切换 `Auto` 自动识别或 `Manual` 手动两点框选（自动收紧）。
+2. If `HB_PDF_FRAME` exists (from `HBDWG` v10), press Enter to `Use` those exact frames directly; otherwise choose `Auto` (supports mixed-size frames & zone-split borders) or `Manual` (two corners per frame, auto-tightened).
+   若存在 `HBDWG` v10 生成的 `HB_PDF_FRAME` 图层，直接回车 `Use` 精准读取；也可切换 `Auto` 自动识别或 `Manual` 手动两点框选（自动收紧）。
 3. Confirm the red preview frames and page order (top-to-bottom by row overlap, left-to-right within each row).
    确认红框预览及命令行中的编号顺序（按纵向重叠分行，大小图混排不串行）。
 4. Prompts (remembered within the session) / 提示（会话内记住参数）:
