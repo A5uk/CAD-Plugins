@@ -1,19 +1,16 @@
-;;; HBDWG.lsp  v9
+;;; HBDWG.lsp  v10
 ;;; Commands / 命令:
 ;;;   HBDWG   合并文件夹 (可选含子文件夹) 中的所有 DWG, 统一标注样式, 标注字高跟随各自折弯注释,
-;;;           精确识别各自不同大小的图框并对齐, 在图框下方复制干净的 1:1 白线展开图 (+ 材质/厚度/数量行),
-;;;           在不打印图层标出图框与异常提醒, 并自动导出 HBDWG_BOM.csv 明细表
+;;;           精确识别各自不同大小的图框并固定底部对齐到同一水平线, 在图框下方统一顶端对齐复制
+;;;           干净的 1:1 白线展开图 (+ 材质/厚度/数量行), 在不打印图层标出图框与异常提醒, 并导出 BOM
 ;;;   HBPP    手动匹配单张图的标注字高 (保护并还原原图环境变量与图层锁定状态)
 ;;;   HBFLAT  手动提取某张图的展开图并居中放到图框下方 (可选仅白线+材质行, 自动识别比例还原 1:1)
 ;;;
-;;; v9 重点修复 (针对实测反馈):
-;;;   1. 图框识别彻底重写: 支持不同大小/比例图框、支持被图幅分区刻度打断的共线线段、支持嵌套在图块内的图框、
-;;;      支持旧式 POLYLINE, 并引入"图元覆盖率 >= 55%"校验——不再漏认小图框, 也不再把大图里的单个视图误认成图框。
-;;;   2. 剔除隐藏/关闭/冻结/Defpoints 图层及幽灵点对外框的影响: 不再出现图纸很小但外框却异常巨大的空框。
-;;;   3. 展开图识别彻底重写: 聚类前先剔除图框外边线、标题栏与文字桥接, 改用紧致几何聚类 + 内部孔洞吸收,
-;;;      只抓真正的展开视图, 绝不再把整个图框和周边视图一起复制出来。
-;;;   4. 新增默认模式 Mat (白线+材质行): 只复制展开图中的白色线条图形 (自动过滤品红折弯线、绿色标注/折弯注释等)
-;;;      以及"材质/厚度/数量"那行文字; 同时保留 Text / Geo / None 模式可选。
+;;; v10 重点升级 (针对实测反馈):
+;;;   1. 彻底修复无折弯平板零件误抓 3D 等轴测图问题: 展开图打分引入"材质行精确距离 + 水平正对重叠加分"、
+;;;      "附近尺寸标注加分"、"真圆/正交边 2D 特征加分"以及"椭圆/样条 3D 等轴测投影惩罚", 稳抓 2D 展开视图。
+;;;   2. 简化交互 + 上下分界整齐排版: 取消图框对齐方式询问, 固定为"所有 DWG 图框底部对齐同一基准线,
+;;;      整行所有展开图与材质行统一顶端对齐到下方同一水平线", 两类对象之间形成笔直空白带, 一拉即可全选整排展开图。
 
 (vl-load-com)
 
@@ -44,7 +41,6 @@
 ;; 会话内记住上次运行的参数 (未设置时使用默认值)
 (if (null *hb:opt-k*)       (setq *hb:opt-k*       1.0))
 (if (null *hb:opt-per*)     (setq *hb:opt-per*     5))
-(if (null *hb:opt-alg*)     (setq *hb:opt-alg*     "Top"))
 (if (null *hb:opt-flat*)    (setq *hb:opt-flat*    "Mat"))
 (if (null *hb:opt-scale*)   (setq *hb:opt-scale*   "Yes"))
 (if (null *hb:opt-recurse*) (setq *hb:opt-recurse* "No"))
@@ -245,12 +241,41 @@
 (defun hb:white-p (obj lay-map)
   (= (hb:eff-color obj lay-map) 7))
 
-;; 判断对象是否为折弯线特征 (非白色, 或非连续线型如虚线/中心线)
+;; 判断对象是否为 2D 视图彩色/虚线特征 (折弯线、孔中心十字线等, 不会出现在 3D 轴测图)
 (defun hb:bend-geo-p (obj lay-map / col lt)
   (setq col (hb:eff-color obj lay-map)
         lt  (hb:get obj "Linetype"))
   (or (/= col 7)
       (and lt (not (wcmatch (strcase lt) "BYLAYER,BYBLOCK,CONTINUOUS")))))
+
+;; 强折弯线特征 (品红 color=6 或非连续线型, 用于无折弯注释且无材质行时的独立锚定, 避免误判装配图)
+(defun hb:mag-bend-p (obj lay-map / col lt)
+  (setq col (hb:eff-color obj lay-map)
+        lt  (hb:get obj "Linetype"))
+  (or (= col 6)
+      (and lt (not (wcmatch (strcase lt) "BYLAYER,BYBLOCK,CONTINUOUS")))))
+
+;; 判断直线/多段线是否含水平或垂直边 (2D 视图特征, 3D 等轴测图通常倾斜 30 度)
+(defun hb:ortho-p (et d / p q dx dy pts i n ok)
+  (cond
+    ((= et "LINE")
+      (setq p  (cdr (assoc 10 d)) q (cdr (assoc 11 d))
+            dx (abs (- (car p) (car q)))
+            dy (abs (- (cadr p) (cadr q))))
+      (and (> (max dx dy) 1.0)
+           (<= (min dx dy) (* 0.02 (max dx dy)))))
+    ((= et "LWPOLYLINE")
+      (setq pts (mapcar 'cdr (vl-remove-if-not '(lambda (x) (= (car x) 10)) d))
+            n   (length pts) i 0 ok nil)
+      (while (and (not ok) (< i (1- n)))
+        (setq p  (nth i pts) q (nth (1+ i) pts)
+              dx (abs (- (car p) (car q)))
+              dy (abs (- (cadr p) (cadr q)))
+              i  (1+ i))
+        (if (and (> (max dx dy) 1.0)
+                 (<= (min dx dy) (* 0.02 (max dx dy))))
+          (setq ok T)))
+      ok)))
 
 ;; 画闭合矩形 (用于 HB_PDF_FRAME 和 HB_WARN)
 (defun hb:draw-rect (ms box lay col / sa pl)
@@ -771,14 +796,15 @@
   (setq ri (hb:uf-find par i) rj (hb:uf-find par j))
   (if (/= ri rj) (vlax-safearray-put-element par ri rj)))
 
-;; 在图块 tmp 里定位展开图
+;; 在图块 tmp 里定位展开图 (v10: 材质行精准对齐 + 附近标注 + 2D真圆/正交边加分 + 3D等轴测椭圆惩罚)
 ;; fb-rel 是"图块放在原点时"的图框外框 (x1 y1 x2 y2)
 ;; 返回 (展开图外框或nil 材质行外框或nil 材质行文本或nil 比例因子 比例来源"near"/"all"/nil)
 (defun hb:flat-find (doc tmp fb-rel lay-map / res bd o objs org fb fw fh fsize farea
-                     geos bends lbs dims d et pts b is-bend ltxt lf db
-                     n par i j a b2 rest lst g pairs pr cl cur r
-                     cands c score best-sc seed cb bn-cnt bg-cnt area
-                     u merged u-area ca inter lbl lbl-txt best-d dist
+                     geos bends lbs dims d et pts b is-bend is-3d is-cir is-orth is-mag
+                     ltxt lf db n par i j a b2 rest lst g pairs pr cl cur r
+                     cands c score best-sc seed cb bn-cnt bg-cnt ell-cnt cir-cnt
+                     orth-cnt mag-cnt dim-cnt has-lbl best-lsc lmax x-ov lbl-w x-al lsc
+                     area u merged u-area ca inter lbl lbl-txt best-d dist
                      u-sz near-lfs all-lfs lf-val lf-src pad)
   (setq res
     (vl-catch-all-apply
@@ -793,7 +819,7 @@
                fsize (max fw fh)
                farea (* fw fh))
          (vlax-for o bd (setq objs (cons o objs)))
-         ;; 分类收集: 只把"非图框的几何图元"送进聚类, 文字与图块单独做打分信号 (绝不桥接视图!)
+         ;; 分类收集: 只把"非图框的几何图元"送进聚类, 文字/标注/图块单独做打分信号 (绝不桥接视图!)
          (foreach o objs
            (if (hb:ent-vis-p o lay-map)
              (progn
@@ -819,7 +845,13 @@
                              (T (hb:bbox o))))
                    (if (and b (not (hb:on-frame-edge-p b fb fw fh)))
                      (setq is-bend (hb:bend-geo-p o lay-map)
-                           geos (cons (list (nth 0 b) (nth 1 b) (nth 2 b) (nth 3 b) is-bend) geos))))
+                           is-3d   (if (member et '("ELLIPSE" "SPLINE")) T nil)
+                           is-cir  (= et "CIRCLE")
+                           is-orth (hb:ortho-p et d)
+                           is-mag  (hb:mag-bend-p o lay-map)
+                           geos    (cons (list (nth 0 b) (nth 1 b) (nth 2 b) (nth 3 b)
+                                               is-bend is-3d is-cir is-orth is-mag)
+                                         geos))))
                  ((member et '("TEXT" "MTEXT" "MULTILEADER"))
                    (if (setq b (hb:bbox o))
                      (progn
@@ -855,7 +887,8 @@
                    (hb:uf-union par i j))
                  (setq rest (cdr rest) j (1+ j)))
                (setq lst (cdr lst) i (1+ i)))
-             ;; O(N log N) 线性归堆: (根 x1 y1 x2 y2 折弯线数 总图元数)
+             ;; O(N log N) 线性归堆:
+             ;; (0:根 1:x1 2:y1 3:x2 4:y2 5:彩虚线数 6:总数 7:3D椭圆样条数 8:真圆数 9:正交边数 10:强折弯线数)
              (setq i 0 pairs nil)
              (foreach a geos
                (setq pairs (cons (cons (hb:uf-find par i) a) pairs)
@@ -870,12 +903,18 @@
                                  (min (nth 2 cur) (nth 1 a))
                                  (max (nth 3 cur) (nth 2 a))
                                  (max (nth 4 cur) (nth 3 a))
-                                 (+ (nth 5 cur) (if (nth 4 a) 1 0))
-                                 (1+ (nth 6 cur))))
+                                 (+ (nth 5 cur)  (if (nth 4 a) 1 0))
+                                 (1+ (nth 6 cur))
+                                 (+ (nth 7 cur)  (if (nth 5 a) 1 0))
+                                 (+ (nth 8 cur)  (if (nth 6 a) 1 0))
+                                 (+ (nth 9 cur)  (if (nth 7 a) 1 0))
+                                 (+ (nth 10 cur) (if (nth 8 a) 1 0))))
                  (progn
                    (if cur (setq cl (cons cur cl)))
                    (setq cur (list r (nth 0 a) (nth 1 a) (nth 2 a) (nth 3 a)
-                                   (if (nth 4 a) 1 0) 1)))))
+                                   (if (nth 4 a) 1 0) 1
+                                   (if (nth 5 a) 1 0) (if (nth 6 a) 1 0)
+                                   (if (nth 7 a) 1 0) (if (nth 8 a) 1 0))))))
              (if cur (setq cl (cons cur cl)))
              ;; 过滤掉过大的整图堆 & 明显落在右下角标题栏里的堆
              (setq cands nil)
@@ -886,48 +925,85 @@
                         (>= area (* 0.0005 farea))
                         (not (hb:in-titleblock-p cb fb fw fh)))
                  (setq cands (cons c cands))))
-             ;; 给每个候选几何堆吸收内部孔洞/内部折弯线后再打分 (不向外串联相邻视图!)
-             (setq seed nil best-sc 0.0)
+             ;; 综合打分选展开图 (合并内部孔洞特征后再评, 绝不向外串联相邻视图)
+             (setq seed nil best-sc 0.0
+                   lmax (max 10.0 (* 0.22 fsize)))
              (foreach c cands
-               (setq cb (list (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c))
-                     bg-cnt (nth 5 c)
-                     bn-cnt 0)
-               ;; 统计落在 cb 内部的子堆里包含的折弯线数量
+               (setq cb       (list (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c))
+                     bg-cnt   (nth 5 c)
+                     ell-cnt  (nth 7 c)
+                     cir-cnt  (nth 8 c)
+                     orth-cnt (nth 9 c)
+                     mag-cnt  (nth 10 c)
+                     bn-cnt   0
+                     dim-cnt  0
+                     has-lbl  nil
+                     best-lsc 0.0)
+               ;; 把落在 cb 内部的孤立孔洞/内部折弯线/椭圆特征也计入 cb
                (foreach a cl
                  (if (/= (car a) (car c))
                    (progn
                      (setq b2 (list (nth 1 a) (nth 2 a) (nth 3 a) (nth 4 a)))
                      (if (hb:fr-inside b2 cb (max 1.0 (* 0.005 fsize)))
-                       (setq bg-cnt (+ bg-cnt (nth 5 a)))))))
-               ;; 统计落在 cb 内部或紧邻 cb (4%图框尺寸内) 的折弯注释数量
+                       (setq bg-cnt   (+ bg-cnt   (nth 5 a))
+                             ell-cnt  (+ ell-cnt  (nth 7 a))
+                             cir-cnt  (+ cir-cnt  (nth 8 a))
+                             orth-cnt (+ orth-cnt (nth 9 a))
+                             mag-cnt  (+ mag-cnt  (nth 10 a)))))))
+               ;; 1) 折弯注释
                (foreach a bends
                  (if (<= (hb:box-dist cb a) (max 5.0 (* 0.045 fsize)))
                    (setq bn-cnt (1+ bn-cnt))))
-               ;; 综合打分: 折弯注释权重最高(100), 其次内部折弯线(10), 仅当有展开图特征时才得分
-               (setq score (+ (* 100.0 bn-cnt)
-                              (if (> bg-cnt 0) (+ 15.0 (min 50.0 (* 5.0 bg-cnt))) 0.0)))
-               ;; 如果折弯注释和折弯线都具备, 加成明显; 避免把只有零星彩色线的三视图误认
-               (if (and (> bn-cnt 0) (> bg-cnt 0)) (setq score (+ score 50.0)))
-               ;; 若没有折弯注释但有材质行紧邻, 给加分
-               (if (and (= bn-cnt 0) lbs)
-                 (foreach a lbs
-                   (if (<= (hb:box-dist cb (car a)) (max 8.0 (* 0.12 fsize)))
-                     (setq score (+ score 40.0)))))
-               (if (and (>= score 35.0)
-                        (or (> score best-sc)
-                            (and (= score best-sc)
-                                 (> (hb:box-area cb) (if seed (hb:box-area seed) 0.0)))))
-                 (setq best-sc score seed cb)))
-             ;; 兜底: 若前面都没达标, 但有材质行, 找离材质行最近的有效几何堆
+               ;; 2) 紧邻的尺寸标注 (2D 工程视图强特征, 3D 等轴测图几乎不标尺寸)
+               (foreach a dims
+                 (if (<= (hb:box-dist cb (car a)) (max 10.0 (* 0.08 fsize)))
+                   (setq dim-cnt (1+ dim-cnt))))
+               ;; 3) 材质/厚度/数量行: 距离越近分越高 + 水平正对(正上方/正下方)大幅加分
+               (foreach a lbs
+                 (setq dist (hb:box-dist cb (car a)))
+                 (if (<= dist lmax)
+                   (progn
+                     (setq has-lbl T
+                           x-ov  (- (min (nth 2 cb) (nth 2 (car a)))
+                                    (max (nth 0 cb) (nth 0 (car a))))
+                           lbl-w (max 1.0 (min (- (nth 2 cb) (nth 0 cb))
+                                               (- (nth 2 (car a)) (nth 0 (car a)))))
+                           x-al  (if (> x-ov 0.0) (min 1.0 (/ x-ov lbl-w)) 0.0)
+                           lsc   (+ (* 60.0 (- 1.0 (/ dist lmax)))
+                                    (* 60.0 x-al)))
+                     (if (> lsc best-lsc) (setq best-lsc lsc)))))
+               ;; 必须至少具备一项展开图锚点 (折弯注释 / 近邻材质行 / 强折弯线), 防止误抓装配图三视图
+               (if (or (> bn-cnt 0) has-lbl (>= mag-cnt 1))
+                 (progn
+                   (setq score
+                     (+ (* 120.0 bn-cnt)
+                        best-lsc
+                        (if (> bg-cnt 0) (+ 15.0 (min 35.0 (* 4.0 bg-cnt))) 0.0)
+                        (if (and (> bn-cnt 0) (> bg-cnt 0)) 50.0 0.0)
+                        (if (> dim-cnt 0) (+ 45.0 (min 25.0 (* 5.0 dim-cnt))) 0.0)
+                        (if (> cir-cnt 0) 15.0 0.0)
+                        (if (> orth-cnt 0) 8.0 0.0)
+                        ;; 3D 等轴测投影惩罚: 圆孔投影成椭圆且无真圆、无折弯注释
+                        (if (and (> ell-cnt 0) (= cir-cnt 0) (= bn-cnt 0))
+                          (- (+ 50.0 (min 30.0 (* 10.0 ell-cnt))))
+                          0.0)))
+                   (if (and (>= score 25.0)
+                            (or (> score best-sc)
+                                (and (= score best-sc)
+                                     (> (hb:box-area cb) (if seed (hb:box-area seed) 0.0)))))
+                     (setq best-sc score seed cb)))))
+             ;; 兜底: 若仍未达标但存在材质行, 优先在非3D候选里找离材质行最近的一堆
              (if (and (null seed) lbs cands)
                (progn
                  (setq best-d 1e99)
                  (foreach c cands
-                   (setq cb (list (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c)))
-                   (foreach a lbs
-                     (setq dist (hb:box-dist cb (car a)))
-                     (if (< dist best-d) (setq best-d dist seed cb))))
-                 (if (> best-d (* 0.20 fsize)) (setq seed nil))))
+                   (if (not (and (> (nth 7 c) 0) (= (nth 8 c) 0)))
+                     (progn
+                       (setq cb (list (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c)))
+                       (foreach a lbs
+                         (setq dist (hb:box-dist cb (car a)))
+                         (if (< dist best-d) (setq best-d dist seed cb))))))
+                 (if (> best-d (* 0.22 fsize)) (setq seed nil))))
              (setq lf-val 1.0 lf-src nil)
              (if seed
                (progn
@@ -1117,24 +1193,29 @@
 ;; item 字段:
 ;; 0:显示名  1:ref  2:tmp  3:bb(可见范围)  4:ay  5:lh  6:gap  7:fb  8:fp  9:g1
 ;; 10:lb    11:ltxt 12:lf  13:lf-src  14:sc-copy  15:init-warns
-(defun hb:place-row (doc ms items y k / x up dn lh gp yl it f ref tmp bb ay
+(defun hb:place-row (doc ms items y k / x up dn lh gp row-g1 yl it f ref tmp bb ay
                      w fb fp g1 lb ltxt lf lf-src sc cb fcx-rel hw left-over
                      right-ext dx dy res objs cnt warns fb-now w-str m lay-map
                      fw fh-val area-str parsed note-pt)
-  (setq up 0.0 dn 0.0 lh 1.0 gp 0.0)
+  ;; 先求整行统一的文字高度与展开图隔离带高度 row-g1:
+  ;; 所有图框底边齐平在 yl, 所有展开图+材质行顶边统一齐平在 (yl - row-g1), 方便一拉全选!
+  (setq up 0.0 dn 0.0 lh 1.0 gp 0.0 row-g1 0.0)
+  (foreach it items
+    (setq lh     (max lh (nth 5 it))
+          gp     (max gp (nth 6 it))
+          row-g1 (max row-g1 (nth 9 it))))
+  (setq row-g1 (max row-g1 (* 1.2 lh)))
   (foreach it items
     (setq bb (nth 3 it) ay (nth 4 it)
-          fb (nth 7 it) fp (nth 8 it) g1 (nth 9 it) lb (nth 10 it)
+          fb (nth 7 it) fp (nth 8 it) lb (nth 10 it)
           sc (nth 14 it)
           up (max up (- (nth 3 bb) ay))
           dn (max dn (- ay (nth 1 bb))
                   (if fp
                     (progn
                       (setq cb (hb:flat-comb fp lb))
-                      (+ (- ay (nth 1 fb)) g1 (* sc (- (nth 3 cb) (nth 1 cb)))))
-                    0.0))
-          lh (max lh (nth 5 it))
-          gp (max gp (nth 6 it))))
+                      (+ (- ay (nth 1 fb)) row-g1 (* sc (- (nth 3 cb) (nth 1 cb)))))
+                    0.0))))
   (setq yl (- y (* 2.5 lh) up) x 0.0)
   (foreach it items
     (setq f      (nth 0 it)  ref    (nth 1 it)  tmp    (nth 2 it)
@@ -1188,7 +1269,7 @@
     (if (and fp objs)
       (progn
         (setq lay-map (hb:layer-info doc)
-              cnt     (hb:copy-flat objs fb fp lb dx dy g1 sc lay-map))
+              cnt     (hb:copy-flat objs fb fp lb dx dy row-g1 sc lay-map))
         (cond
           ((= cnt 0)
             (setq warns (cons "展开图区域里没有可复制的对象" warns)))
@@ -1196,10 +1277,10 @@
             (setq warns (cons *hb:flat-fallback* warns))))
         (if (and (> cnt 0) (> (abs (- sc 1.0)) 0.001) *hb:draw-warn*)
           (progn
-            (setq note-pt (list (+ (nth 0 fb) dx) (- (+ (nth 1 fb) dy) (* 0.7 g1)) 0.0))
+            (setq note-pt (list (+ (nth 0 fb) dx) (- yl (* 0.6 row-g1)) 0.0))
             (hb:add-text ms
               (strcat "已自动还原 1:1 (x" (rtos sc 2 3) ")")
-              note-pt (* 0.55 lh) "HB_WARN" 256)))))
+              note-pt (* 0.45 lh) "HB_WARN" 256)))))
     ;; 文件名标题 (与异常文字错开足够间距, 不重叠)
     (hb:add-text ms (hb:strip-ext f)
       (list (+ x left-over) (+ yl up (* 0.5 lh)) 0.0) lh nil nil)
@@ -1256,7 +1337,7 @@
   (if ymin (list ymin ymax)))
 
 ;; ==================== 命令 1: HBDWG 批量合并 ====================
-(defun c:HBDWG (/ *error* doc ms file dir self recurse files k per alg flat-mode
+(defun c:HBDWG (/ *error* doc ms file dir self recurse files k per flat-mode
                   scale-mode append-ans olds env cols names y ybd row i tmp stamp
                   ref bb-raw fr-info fb vis-bb bb w ht ay fl fp lb ltxt lf lf-src
                   sc-copy init-warns rel bom-path fpath lay-map v c m)
@@ -1310,9 +1391,6 @@
           (initget 6)
           (setq per (cond ((getint (strcat "\n每行放几张图 <" (itoa *hb:opt-per*) ">: ")))
                           (*hb:opt-per*)))
-          (initget "Top Bottom Center")
-          (setq alg (cond ((getkword (strcat "\n图框对齐到同一条线 [Top顶边/Bottom底边/Center中线] <" *hb:opt-alg* ">: ")))
-                          (*hb:opt-alg*)))
           (initget "Mat Text Geo None")
           (setq flat-mode
             (cond ((getkword (strcat "\n在图框下方复制展开图 [Mat白线+材质行/Text白线+全部文字/Geo仅白线/None不复制] <" *hb:opt-flat* ">: ")))
@@ -1327,7 +1405,6 @@
 
           (setq *hb:opt-k*     k
                 *hb:opt-per*   per
-                *hb:opt-alg*   alg
                 *hb:opt-flat*  flat-mode
                 *hb:opt-scale* scale-mode
                 *hb:flat*      flat-mode)
@@ -1412,9 +1489,8 @@
                     ((= lf-src "all")
                       (setq init-warns (cons (strcat "展开图旁无标注, 但全图比例因子=" (rtos lf 2 3) ", 请核对展开图是否1:1")
                                              init-warns)))))
-                (setq ay (cond ((= alg "Bottom") (nth 1 fb))
-                               ((= alg "Center") (/ (+ (nth 1 fb) (nth 3 fb)) 2.0))
-                               (T (nth 3 fb)))
+                ;; 固定: DWG 图框底边对齐同一基准线, 下方展开图+材质行统一顶端对齐
+                (setq ay (nth 1 fb)
                       row (cons (list rel ref tmp bb ay
                                       (max 1.0 (* 0.02 (max w ht)))
                                       (* 0.1 (max w ht))
@@ -1569,5 +1645,5 @@
     (princ "\n未指定有效图框。"))
   (princ))
 
-(princ "\nHBDWG v9 已加载: HBDWG 批量合并, HBPP 手动匹配字高, HBFLAT 手动提取展开图。")
+(princ "\nHBDWG v10 已加载: HBDWG 批量合并(图框底对齐+展开图顶对齐), HBPP 手动匹配字高, HBFLAT 手动提取展开图。")
 (princ)
