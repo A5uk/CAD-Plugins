@@ -4,8 +4,8 @@
 
 | File 文件 | Commands 命令 | Purpose 作用 |
 |---|---|---|
-| `HBDWG.lsp` (v10) | `HBDWG`, `HBPP`, `HBFLAT` | Merge DWGs (optional subfolders / append mode), unify dimensions, detect & bottom-align mixed-size frames on one line and top-align clean 1:1 white-line flat patterns + material lines uniformly below them, mark warnings on non-plotting layers, export `HBDWG_BOM.csv` / 合并 DWG（支持子文件夹与追加模式）、统一标注、识别不同大小图框并固定底部对齐、在图框下方统一顶端对齐复制干净的 1:1 白线展开图及材质行、在不打印图层标记图框与异常、导出 `HBDWG_BOM.csv` 明细表 |
-| `HBPDF.lsp` (v8) | `HBPDF` | Read `HB_PDF_FRAME` (or auto-detect mixed-size frames), natively publish one multi-page pure B&W borderless A4 PDF without Python (or export split pages) / 优先读取 `HB_PDF_FRAME`（或独立识别大小混排图框），免 Python 原生直出高清纯黑白无边距 A4 多页 PDF（也支持逐页导出） |
+| `HBDWG.lsp` (v12) | `HBDWG`, `HBPP`, `HBFLAT` | Merge DWGs (optional subfolders / append mode), unify dimensions (auto-follows bend notes or material line on unbent flat plates), detect & bottom-align mixed-size frames on one line and top-align pure 1:1 laser-cutting flat patterns (`HB_FLAT_CUT`, stripping white dashed bend lines & hole `+` centermarks) + material lines (`HB_FLAT_TXT`) uniformly below them, mark warnings on non-plotting layers, export exact 1:1 contour `HBDWG_BOM.csv` / 合并 DWG（支持子文件夹与追加模式）、统一标注（无折弯平板自动跟随材质行字高且不误报）、识别不同大小图框并固定底部对齐、在图框下方统一顶端对齐复制纯净 1:1 激光切割展开图（自动过滤白色虚线折弯线与圆孔 `+` 中心符号线，并自动分入 `HB_FLAT_CUT` 切割层与 `HB_FLAT_TXT` 文字层）、在不打印图层标记图框与异常、导出精确 1:1 净轮廓 `HBDWG_BOM.csv` |
+| `HBPDF.lsp` (v9) | `HBPDF` | Read `HB_PDF_FRAME` (or auto-detect mixed-size frames while ignoring `HB_FLAT_CUT` / `HB_FLAT_TXT`), natively publish one multi-page pure B&W borderless A4 PDF with real part-name bookmarks (`001_零件名`) without Python (or export split pages) / 优先读取 `HB_PDF_FRAME`（或独立识别大小混排图框并自动忽略下方 `HB_FLAT_CUT` / `HB_FLAT_TXT` 展开图），免 Python 原生直出带真实零件名书签（`001_零件名`）的高清纯黑白无边距 A4 多页 PDF（也支持逐页导出） |
 
 **Encoding / 编码:** the `.lsp` files in the repository root are **GBK (ANSI)** — they load correctly in AutoCAD on a Chinese-locale Windows (or `LISPSYS = 0`), though GitHub will show Chinese comments garbled. The `utf8/` folder holds identical code in UTF-8 (with BOM) for reading, or for AutoCAD 2021+ (`LISPSYS = 1` / `2`) and non-Chinese locales.
 仓库根目录的 `.lsp` 是 **GBK (ANSI)** 编码，适用于中文系统 AutoCAD（或 `LISPSYS = 0`），在 GitHub 上预览中文注释会显示乱码；`utf8/` 目录里是内容相同的 UTF-8（带 BOM）版本，方便阅读，或用于 AutoCAD 2021+（`LISPSYS = 1` / `2`）及其他语言系统。
@@ -63,8 +63,8 @@ Run `HBFLAT`, pick a frame (or enter `P` for two corners), choose `Mat` (white l
 ## HBPDF — publish pure B&W A4 PDF / 纯黑白无边距 A4 PDF 导出
 
 1. `APPLOAD` → `HBPDF.lsp`, then type `HBPDF`.
-2. If `HB_PDF_FRAME` exists (from `HBDWG` v10), press Enter to `Use` those exact frames directly; otherwise choose `Auto` (supports mixed-size frames & zone-split borders) or `Manual` (two corners per frame, auto-tightened).
-   若存在 `HBDWG` v10 生成的 `HB_PDF_FRAME` 图层，直接回车 `Use` 精准读取；也可切换 `Auto` 自动识别或 `Manual` 手动两点框选（自动收紧）。
+2. If `HB_PDF_FRAME` exists (from `HBDWG` v9+), press Enter to `Use` those exact frames directly; otherwise choose `Auto` (supports mixed-size frames & zone-split borders, automatically ignoring `HB_FLAT_CUT` / `HB_FLAT_TXT`) or `Manual` (two corners per frame, auto-tightened).
+   若存在 `HBDWG` 生成的 `HB_PDF_FRAME` 图层，直接回车 `Use` 精准读取；也可切换 `Auto` 自动识别（自动忽略下方 `HB_FLAT_CUT` / `HB_FLAT_TXT` 展开图层）或 `Manual` 手动两点框选（自动收紧）。
 3. Confirm the red preview frames and page order (top-to-bottom by row overlap, left-to-right within each row).
    确认红框预览及命令行中的编号顺序（按纵向重叠分行，大小图混排不串行）。
 4. Prompts (remembered within the session) / 提示（会话内记住参数）:
@@ -81,8 +81,9 @@ Top of `HBDWG.lsp` exposes user settings:
 `HBDWG.lsp` 顶部可直接修改以下配置：
 
 - `*hb:flat-layers*` — source layer(s) for flat-pattern geometry (default `"0"`, comma-separated or `nil` for any layer). 展开图白线所在图层。
-- `*hb:flat-white-only*` — `T` to keep white lines (ACI 7) only and exclude colored bend lines. `T` 表示仅复制白色线条，排除品红折弯线等彩色线。
-- `*hb:flat-dest-layer*` — optional target layer for copied flat patterns (`nil` keeps original layer). 展开图副本的目标图层。
+- `*hb:flat-white-only*` — `T` to keep white continuous cutting lines (ACI 7 + `CONTINUOUS`) only, excluding colored bend lines, white dashed/center bend lines, and circular-hole `+` centermarks. `T` 表示仅复制白色连续切割实线，自动排除彩色折弯线、白色虚线折弯线与圆孔 `+` 中心符号线。
+- `*hb:flat-dest-layer*` — target layer for copied 1:1 laser-cutting flat patterns (default `"HB_FLAT_CUT"`, ACI 7; `nil` keeps original layer). 1:1 激光切割展开图副本目标图层（默认 `"HB_FLAT_CUT"`，方便激光切割软件一键按图层筛选）。
+- `*hb:flat-txt-layer*` — target layer for copied material/thickness/quantity lines below frames (default `"HB_FLAT_TXT"`, ACI 3; `nil` follows `*hb:flat-dest-layer*`). 图框下方材质文字目标图层（默认 `"HB_FLAT_TXT"`，与切割轮廓自动分层）。
 - `*hb:label-pat*` — wildcard pattern for the material/thickness/quantity line (default `"*/*MM/*,*MM*PCS*,*MM*件*"`). 材质/厚度/数量行通配格式。
 - `*hb:bend-keys*` / `*hb:bend-ang*` — bend-note keywords and angle tokens (extensible for Thai or custom labels). 折弯注释关键词与角度特征（可自行补充泰语或缩写）。
 - `*hb:draw-pdf-frame*`, `*hb:draw-warn*`, `*hb:export-bom*` — toggles for `HB_PDF_FRAME`, `HB_WARN`, and `HBDWG_BOM.csv`. 辅助层与明细表开关。

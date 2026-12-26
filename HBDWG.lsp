@@ -1,23 +1,34 @@
-﻿;;; HBDWG.lsp  v10
+﻿;;; HBDWG.lsp  v12
 ;;; Commands / 命令:
-;;;   HBDWG   合并文件夹 (可选含子文件夹) 中的所有 DWG, 统一标注样式, 标注字高跟随各自折弯注释,
+;;;   HBDWG   合并文件夹 (可选含子文件夹) 中的所有 DWG, 统一标注样式, 标注字高跟随各自折弯注释(无折弯平板自动跟随材质行),
 ;;;           精确识别各自不同大小的图框并固定底部对齐到同一水平线, 在图框下方统一顶端对齐复制
-;;;           干净的 1:1 白线展开图 (+ 材质/厚度/数量行), 在不打印图层标出图框与异常提醒, 并导出 BOM
+;;;           纯净的 1:1 激光切割白线展开图 (自动剥离虚线折弯线与圆孔中心十字标记, 并分入 HB_FLAT_CUT / HB_FLAT_TXT 图层),
+;;;           在不打印图层标出图框与异常提醒, 并导出精确 1:1 轮廓尺寸 BOM
 ;;;   HBPP    手动匹配单张图的标注字高 (保护并还原原图环境变量与图层锁定状态)
-;;;   HBFLAT  手动提取某张图的展开图并居中放到图框下方 (可选仅白线+材质行, 自动识别比例还原 1:1)
+;;;   HBFLAT  手动提取某张图的展开图并居中放到图框下方 (可选仅白线+材质行, 自动识别比例还原 1:1 并过滤折弯虚线/圆心十字)
 ;;;
-;;; v10 重点升级 (针对实测反馈):
-;;;   1. 彻底修复无折弯平板零件误抓 3D 等轴测图问题: 展开图打分引入"材质行精确距离 + 水平正对重叠加分"、
-;;;      "附近尺寸标注加分"、"真圆/正交边 2D 特征加分"以及"椭圆/样条 3D 等轴测投影惩罚", 稳抓 2D 展开视图。
-;;;   2. 简化交互 + 上下分界整齐排版: 取消图框对齐方式询问, 固定为"所有 DWG 图框底部对齐同一基准线,
-;;;      整行所有展开图与材质行统一顶端对齐到下方同一水平线", 两类对象之间形成笔直空白带, 一拉即可全选整排展开图。
+;;; v12 重点升级 (与 SolidWorks 钣金自动出图插件 v3.7 双端协同打通):
+;;;   1. 图框下方 1:1 激光展开图纯净度升级: 复制白线时新增有效连续线型校验 (同时解析实体与图层线型, 彻底过滤白色
+;;;      CENTER/DASHED/PHANTOM 虚线折弯线) + 圆孔中心 "+" 十字中心符号线几何过滤 (消除激光软件多余穿孔点); 上方工程图原样保留。
+;;;   2. 激光切割与文字自动分图层: 图框下方 1:1 切割轮廓默认归入 HB_FLAT_CUT 图层 (白色连续线), 材质/厚度/数量文字归入
+;;;      HB_FLAT_TXT 图层 (绿色), 既支持框选一拉导出 DXF, 也支持 CypCut 按图层一键只导切割线。
+;;;   3. 多行材质注释兼容 + 无文字 2 视图平板兜底 + BOM 实测 1:1 净轮廓尺寸: 支持首行带零件名的双行材质注释解析;
+;;;      即使未加材质行也能识别 2 视图激光平板; HBDWG_BOM.csv 直接读取 1:1 净切割轮廓外框, 消除中心线外伸误差。
+;;;
+;;; v11 重点升级 (适配无折弯平面件精简 2 视图 & 独立放大剖视图防串扰):
+;;;   1. 无折弯平面件字高精准同步 & 消除误报警告: 当图纸无折弯注释但存在"材质/厚度/数量"行时, 标注字高
+;;;      自动优先跟随材质行字高 (避免被标题栏小表头文字拉小), 且识别为正常激光平板件不再误报 HB_WARN 异常框。
+;;;   2. 1:1 比例因子双层采样防串扰: 优先取紧贴展开图自身 (<=6% 跨度) 的尺寸 LinearScaleFactor,
+;;;      无紧贴标注时再回退近邻圈, 彻底杜绝下方/右侧独立放大剖视图靠近展开图时带偏 1:1 还原倍率。
+;;;   3. HBDWG_BOM.csv 板厚列自动清洗 "T=" 前缀 (如 "T=1.5mm" -> "1.5mm")。
 
 (vl-load-com)
 
 ;; ==================== 用户可调设置 ====================
 (setq *hb:flat-layers*     "0"                          ; 展开图白线所在图层, 多个用逗号隔开 (如 "0,轮廓"); nil = 不限图层
-      *hb:flat-white-only* T                            ; T = 仅复制白色(颜色7或ByLayer且图层为白色)的图形, 自动排除品红折弯线等彩色线
-      *hb:flat-dest-layer* nil                          ; 复制出的展开图目标图层; nil = 保持原图层, 也可设为 "HB_FLAT"
+      *hb:flat-white-only* T                            ; T = 仅复制白色连续实线(自动排除品红线、白色虚线折弯线与圆孔中心十字线)
+      *hb:flat-dest-layer* "HB_FLAT_CUT"                ; 复制出的 1:1 激光切割轮廓图层 (nil = 保持原图层)
+      *hb:flat-txt-layer*  "HB_FLAT_TXT"                ; 复制出的展开图下方材质/文字图层 (nil = 跟随 *hb:flat-dest-layer*)
       *hb:label-pat*       "*/*MM/*,*MM*PCS*,*MM*件*"   ; "材质/厚度/数量" 文字格式 (如 SUS304/1.5mm/2PCS 或 盖板1.5mm2PCS)
       *hb:bend-keys*       "*上*,*下*,*折*,*UP*,*DOWN*" ; 折弯注释关键词 (逗号隔开, 可补充泰语或缩写)
       *hb:bend-ang*        "*°*,*%%D*,*\\U+00B0*,*度*"  ; 折弯角度特征
@@ -187,6 +198,7 @@
   (vl-catch-all-apply 'vla-SetFont (list ts *hb:font* :vlax-false :vlax-false 1 34))
   (hb:ensure-layer doc "HB_DIM" 3 T)
   (if *hb:flat-dest-layer* (hb:ensure-layer doc *hb:flat-dest-layer* 7 T))
+  (if *hb:flat-txt-layer*  (hb:ensure-layer doc *hb:flat-txt-layer* 3 T))
   (if *hb:draw-pdf-frame*  (hb:ensure-layer doc "HB_PDF_FRAME" 8 nil))
   (if *hb:draw-warn*       (hb:ensure-layer doc "HB_WARN" 6 nil))
   (setq ds (vla-add (vla-get-DimStyles doc) "HB_DIM"))
@@ -199,16 +211,17 @@
   (vla-CopyFrom ds doc)
   (vla-put-ActiveDimStyle doc ds))
 
-;; 缓存图层状态: (大写图层名 . (是否可见 颜色号))
-(defun hb:layer-info (doc / res l nm vis col)
+;; 缓存图层状态: (大写图层名 是否可见 颜色号 大写线型名)
+(defun hb:layer-info (doc / res l nm vis col lt)
   (vlax-for l (vla-get-Layers doc)
     (setq nm  (strcase (vla-get-Name l))
           vis (and (= (vla-get-LayerOn l) :vlax-true)
                    (= (vla-get-Freeze l) :vlax-false)
                    (/= nm "DEFPOINTS")
                    (not (wcmatch nm "HB_PDF_FRAME,HB_WARN")))
-          col (hb:get l "Color"))
-    (setq res (cons (cons nm (cons vis col)) res)))
+          col (hb:get l "Color")
+          lt  (hb:get l "Linetype"))
+    (setq res (cons (list nm vis col (if lt (strcase lt) "CONTINUOUS")) res)))
   res)
 
 ;; 判断对象是否属于"有效可见对象" (跳过关闭/冻结/Defpoints图层、隐藏对象、点、射线、空文字)
@@ -234,26 +247,97 @@
     ((= col 256)
       (setq lay  (hb:get obj "Layer")
             info (if lay (assoc (strcase lay) lay-map)))
-      (if (and info (numberp (cddr info))) (cddr info) 7))
+      (if (and info (numberp (caddr info))) (caddr info) 7))
     (T col)))
+
+;; 获取对象有效线型名 (ByLayer/ByBlock -> 取所在图层线型; 默认 "CONTINUOUS")
+(defun hb:eff-ltype (obj lay-map / lt lay info)
+  (setq lt (hb:get obj "Linetype"))
+  (setq lt (if lt (strcase lt) "CONTINUOUS"))
+  (cond
+    ((or (= lt "") (= lt "CONTINUOUS")) "CONTINUOUS")
+    ((wcmatch lt "BYLAYER,BYBLOCK")
+      (setq lay  (hb:get obj "Layer")
+            info (if lay (assoc (strcase lay) lay-map)))
+      (if (and info (cadddr info) (/= (cadddr info) ""))
+        (cadddr info)
+        "CONTINUOUS"))
+    (T lt)))
+
+;; 判断对象是否为连续实线 (排除 CENTER/DASHED/PHANTOM 等折弯线与中心线)
+(defun hb:cont-p (obj lay-map)
+  (= (hb:eff-ltype obj lay-map) "CONTINUOUS"))
 
 ;; 判断对象是否为白色 (颜色 7)
 (defun hb:white-p (obj lay-map)
   (= (hb:eff-color obj lay-map) 7))
 
+;; 判断对象是否为白色连续切割实线 (同时满足白色 + 连续线型)
+(defun hb:white-cut-p (obj lay-map)
+  (and (hb:white-p obj lay-map)
+       (hb:cont-p obj lay-map)))
+
 ;; 判断对象是否为 2D 视图彩色/虚线特征 (折弯线、孔中心十字线等, 不会出现在 3D 轴测图)
-(defun hb:bend-geo-p (obj lay-map / col lt)
-  (setq col (hb:eff-color obj lay-map)
-        lt  (hb:get obj "Linetype"))
-  (or (/= col 7)
-      (and lt (not (wcmatch (strcase lt) "BYLAYER,BYBLOCK,CONTINUOUS")))))
+(defun hb:bend-geo-p (obj lay-map)
+  (or (/= (hb:eff-color obj lay-map) 7)
+      (not (hb:cont-p obj lay-map))))
 
 ;; 强折弯线特征 (品红 color=6 或非连续线型, 用于无折弯注释且无材质行时的独立锚定, 避免误判装配图)
-(defun hb:mag-bend-p (obj lay-map / col lt)
-  (setq col (hb:eff-color obj lay-map)
-        lt  (hb:get obj "Linetype"))
-  (or (= col 6)
-      (and lt (not (wcmatch (strcase lt) "BYLAYER,BYBLOCK,CONTINUOUS")))))
+(defun hb:mag-bend-p (obj lay-map)
+  (or (= (hb:eff-color obj lay-map) 6)
+      (not (hb:cont-p obj lay-map))))
+
+;; 提取对象列表中所有 CIRCLE 的 (cx cy r) 列表 (用于过滤圆孔/圆盘圆心 "+" 中心符号线)
+(defun hb:collect-circles (objs / cirs o d)
+  (foreach o objs
+    (setq d (entget (vlax-vla-object->ename o)))
+    (if (= (cdr (assoc 0 d)) "CIRCLE")
+      (setq cirs (cons (list (car (cdr (assoc 10 d)))
+                             (cadr (cdr (assoc 10 d)))
+                             (cdr (assoc 40 d)))
+                       cirs))))
+  cirs)
+
+;; 判断对象是否为圆孔/圆盘圆心处的正交 "+" 中心符号线 (含中心短十字与穿出圆周的延伸短线)
+(defun hb:centermark-line-p (obj cirs / d p q x1 y1 x2 y2 hit c cx cy r atol ov u1 u2)
+  (if cirs
+    (progn
+      (setq d (entget (vlax-vla-object->ename obj)))
+      (if (= (cdr (assoc 0 d)) "LINE")
+        (progn
+          (setq p   (cdr (assoc 10 d))
+                q   (cdr (assoc 11 d))
+                x1  (car p)  y1 (cadr p)
+                x2  (car q)  y2 (cadr q)
+                hit nil)
+          (while (and cirs (not hit))
+            (setq c    (car cirs)
+                  cirs (cdr cirs)
+                  cx   (nth 0 c)
+                  cy   (nth 1 c)
+                  r    (nth 2 c)
+                  atol (max 0.05 (min 0.25 (* 0.04 r)))
+                  ov   (max 4.0 (* 0.65 r)))
+            (cond
+              ((and (> r atol)
+                    (<= (abs (- y1 y2)) atol)
+                    (<= (abs (- (* 0.5 (+ y1 y2)) cy)) atol))
+                (setq u1 (- (min x1 x2) cx)
+                      u2 (- (max x1 x2) cx))
+                (if (and (>= u1 (- (+ r ov)))
+                         (<= u2 (+ r ov))
+                         (< (max u1 (- (- r atol))) (min u2 (- r atol))))
+                  (setq hit T)))
+              ((and (> r atol)
+                    (<= (abs (- x1 x2)) atol)
+                    (<= (abs (- (* 0.5 (+ x1 x2)) cx)) atol))
+                (setq u1 (- (min y1 y2) cy)
+                      u2 (- (max y1 y2) cy))
+                (if (and (>= u1 (- (+ r ov)))
+                         (<= u2 (+ r ov))
+                         (< (max u1 (- (- r atol))) (min u2 (- r atol))))
+                  (setq hit T)))))
+          hit)))))
 
 ;; 判断直线/多段线是否含水平或垂直边 (2D 视图特征, 3D 等轴测图通常倾斜 30 度)
 (defun hb:ortho-p (et d / p q dx dy pts i n ok)
@@ -320,8 +404,9 @@
             start p)))
   s)
 
-(defun hb:fix-dim (obj h / saved s v p)
-  (setq saved (mapcar '(lambda (prop) (cons prop (hb:get obj prop))) *hb:keep*))
+(defun hb:fix-dim (obj h / saved orig-ovr s v p)
+  (setq saved    (mapcar '(lambda (prop) (cons prop (hb:get obj prop))) *hb:keep*)
+        orig-ovr (hb:get obj "TextOverride"))
   (foreach v (list (cons "StyleName" "HB_DIM") (cons "Layer" "HB_DIM")
                    (cons "Color" 256) (cons "ScaleFactor" 1.0)
                    (cons "TextStyle" "HB_TXT") (cons "TextHeight" h)
@@ -334,7 +419,8 @@
                    (cons "ArrowheadType" 0))
     (hb:put obj (car v) (cdr v)))
   (foreach p saved (hb:put obj (car p) (cdr p)))
-  (if (and (setq s (hb:get obj "TextOverride")) (/= s ""))
+  (setq s (if (and orig-ovr (/= orig-ovr "")) orig-ovr (hb:get obj "TextOverride")))
+  (if (and s (/= s ""))
     (hb:put obj "TextOverride" (hb:strip-h s))))
 
 ;; 文字的实际显示高度 (考虑多行文字里的 \H / \h 代码)
@@ -377,6 +463,28 @@
            (wcmatch u (strcase *hb:bend-keys*))
            (not (wcmatch u "*±*,*公差*"))))))
 
+;; 从可能包含首行文件名 (\P 或换行分隔) 的多行注释中精准提取"材质/厚度/数量"那一行供 BOM 解析
+(defun hb:extract-label-line (raw / s p lines ln hit)
+  (if (null raw) ""
+    (progn
+      (setq s raw)
+      (while (setq p (vl-string-search "\\P" (strcase s)))
+        (setq s (strcat (substr s 1 p) "\n" (substr s (+ p 3)))))
+      (while (setq p (vl-string-search "\r" s))
+        (setq s (strcat (substr s 1 p) "\n" (substr s (+ p 2)))))
+      (setq lines nil)
+      (while (setq p (vl-string-search "\n" s))
+        (setq lines (cons (hb:plain (substr s 1 p)) lines)
+              s     (substr s (+ p 2))))
+      (setq lines (reverse (cons (hb:plain s) lines))
+            hit   nil)
+      (foreach ln lines
+        (if (and (null hit)
+                 (> (strlen ln) 0)
+                 (wcmatch (strcase ln) (strcase *hb:label-pat*)))
+          (setq hit ln)))
+      (if hit hit (hb:plain raw)))))
+
 ;; "材质/厚度/数量" 那行文字 (如 SUS304/1.5mm/2PCS, 排除长段技术要求)
 (defun hb:label-p (obj / s)
   (if (setq s (hb:get obj "TextString"))
@@ -410,10 +518,12 @@
           (progn
             (setq *hb:all* (cons (* hh sc) *hb:all*))
             (if (hb:bend-p obj)
-              (setq *hb:bend* (cons (* hh sc) *hb:bend*)))))))))
+              (setq *hb:bend* (cons (* hh sc) *hb:bend*)))
+            (if (hb:label-p obj)
+              (setq *hb:lbl-h* (cons (* hh sc) *hb:lbl-h*)))))))))
 
 (defun hb:collect (doc objs)
-  (setq *hb:dims* nil *hb:bend* nil *hb:all* nil *hb:seen* nil)
+  (setq *hb:dims* nil *hb:bend* nil *hb:lbl-h* nil *hb:all* nil *hb:seen* nil)
   (hb:scan doc objs 1.0))
 
 (defun hb:median (lst / sorted)
@@ -801,11 +911,11 @@
 ;; 返回 (展开图外框或nil 材质行外框或nil 材质行文本或nil 比例因子 比例来源"near"/"all"/nil)
 (defun hb:flat-find (doc tmp fb-rel lay-map / res bd o objs org fb fw fh fsize farea
                      geos bends lbs dims d et pts b is-bend is-3d is-cir is-orth is-mag
-                     ltxt lf db n par i j a b2 rest lst g pairs pr cl cur r
+                     ltxt raw-s has-laser-kw lf db n par i j a b2 rest lst g pairs pr cl cur r
                      cands c score best-sc seed cb bn-cnt bg-cnt ell-cnt cir-cnt
                      orth-cnt mag-cnt dim-cnt has-lbl best-lsc lmax x-ov lbl-w x-al lsc
                      area u merged u-area ca inter lbl lbl-txt best-d dist
-                     u-sz near-lfs all-lfs lf-val lf-src pad)
+                     u-sz touch-lfs near-lfs all-lfs d-dim lf-val lf-src pad)
   (setq res
     (vl-catch-all-apply
       '(lambda ()
@@ -855,11 +965,14 @@
                  ((member et '("TEXT" "MTEXT" "MULTILEADER"))
                    (if (setq b (hb:bbox o))
                      (progn
+                       (setq raw-s (hb:get o "TextString"))
+                       (if (and raw-s (wcmatch (strcase (hb:plain raw-s)) "*激光下料*"))
+                         (setq has-laser-kw T))
                        (if (hb:bend-p o)
                          (setq bends (cons b bends)))
                        (if (hb:label-p o)
                          (progn
-                           (setq ltxt (hb:plain (hb:get o "TextString")))
+                           (setq ltxt (hb:extract-label-line raw-s))
                            (setq lbs (cons (cons b ltxt) lbs)))))))
                  ((= et "INSERT")
                    (if (and (setq b (hb:bbox o))
@@ -992,7 +1105,7 @@
                                 (and (= score best-sc)
                                      (> (hb:box-area cb) (if seed (hb:box-area seed) 0.0)))))
                      (setq best-sc score seed cb)))))
-             ;; 兜底: 若仍未达标但存在材质行, 优先在非3D候选里找离材质行最近的一堆
+             ;; 兜底 1: 若仍未达标但存在材质行, 优先在非3D候选里找离材质行最近的一堆
              (if (and (null seed) lbs cands)
                (progn
                  (setq best-d 1e99)
@@ -1004,6 +1117,36 @@
                          (setq dist (hb:box-dist cb (car a)))
                          (if (< dist best-d) (setq best-d dist seed cb))))))
                  (if (> best-d (* 0.22 fsize)) (setq seed nil))))
+             ;; 兜底 2: 无折弯注释且未加材质行的精简 2 视图激光平板 (<=2 个视图堆或顶部工序含"激光下料")
+             (if (and (null seed) cands (or has-laser-kw (<= (length cands) 2)))
+               (progn
+                 (setq best-sc 0.0)
+                 (foreach c cands
+                   (setq cb       (list (nth 1 c) (nth 2 c) (nth 3 c) (nth 4 c))
+                         ell-cnt  (nth 7 c)
+                         cir-cnt  (nth 8 c)
+                         orth-cnt (nth 9 c)
+                         dim-cnt  0)
+                   (foreach a cl
+                     (if (/= (car a) (car c))
+                       (progn
+                         (setq b2 (list (nth 1 a) (nth 2 a) (nth 3 a) (nth 4 a)))
+                         (if (hb:fr-inside b2 cb (max 1.0 (* 0.005 fsize)))
+                           (setq ell-cnt  (+ ell-cnt  (nth 7 a))
+                                 cir-cnt  (+ cir-cnt  (nth 8 a))
+                                 orth-cnt (+ orth-cnt (nth 9 a)))))))
+                   (foreach a dims
+                     (if (<= (hb:box-dist cb (car a)) (max 10.0 (* 0.08 fsize)))
+                       (setq dim-cnt (1+ dim-cnt))))
+                   (if (and (> dim-cnt 0)
+                            (or (> orth-cnt 0) (> cir-cnt 0))
+                            (not (and (> ell-cnt 0) (= cir-cnt 0))))
+                     (progn
+                       (setq score (+ (* 40.0 dim-cnt)
+                                      (if (> cir-cnt 0) 20.0 0.0)
+                                      (if (> orth-cnt 0) 15.0 0.0)))
+                       (if (> score best-sc)
+                         (setq best-sc score seed cb)))))))
              (setq lf-val 1.0 lf-src nil)
              (if seed
                (progn
@@ -1030,16 +1173,22 @@
                      (setq best-d dist lbl (car a) lbl-txt (cdr a))))
                  (if (> best-d (* 0.25 fsize))
                    (setq lbl nil lbl-txt nil))
-                 ;; 检查展开图附近的标注比例因子 (1:1 还原用)
-                 (setq u-sz (max (- (nth 2 u) (nth 0 u)) (- (nth 3 u) (nth 1 u)))
-                       near-lfs nil all-lfs nil)
+                 ;; 检查展开图附近的标注比例因子 (1:1 还原用: 优先取紧贴展开图自身 <=6% 跨度的标注, 防独立比例剖视图串扰)
+                 (setq u-sz      (max (- (nth 2 u) (nth 0 u)) (- (nth 3 u) (nth 1 u)))
+                       touch-lfs nil
+                       near-lfs  nil
+                       all-lfs   nil)
                  (foreach a dims
-                   (setq all-lfs (cons (cdr a) all-lfs))
-                   (if (<= (hb:box-dist u (car a)) (max 20.0 (* 0.25 u-sz)))
+                   (setq all-lfs (cons (cdr a) all-lfs)
+                         d-dim   (hb:box-dist u (car a)))
+                   (if (<= d-dim (max 4.0 (* 0.06 u-sz)))
+                     (setq touch-lfs (cons (cdr a) touch-lfs)))
+                   (if (<= d-dim (max 20.0 (* 0.25 u-sz)))
                      (setq near-lfs (cons (cdr a) near-lfs))))
                  (cond
-                   (near-lfs (setq lf-val (hb:median near-lfs) lf-src "near"))
-                   (all-lfs  (setq lf-val (hb:median all-lfs)  lf-src "all")))
+                   (touch-lfs (setq lf-val (hb:median touch-lfs) lf-src "near"))
+                   (near-lfs  (setq lf-val (hb:median near-lfs)  lf-src "near"))
+                   (all-lfs   (setq lf-val (hb:median all-lfs)   lf-src "all")))
                  (setq pad 0.5)
                  (list (list (- (nth 0 u) pad (car org)) (- (nth 1 u) pad (cadr org))
                              (+ (nth 2 u) pad (- (car org))) (+ (nth 3 u) pad (- (cadr org))))
@@ -1064,9 +1213,9 @@
 ;;   "Text" = 白线图形 + 展开图内文字(折弯注释) + 材质行
 ;;   "Geo"  = 仅白线图形
 (defun hb:copy-flat (objs fb fp lb dx dy g1 sc lay-map / fp-now lb-now cb src-pt dst-pt
-                     tol geo-types txt-types lay-pat
-                     geo-wl geo-wa geo-l geo-a geo-pick txt-m lst
-                     o et ob lay cp n is-w lay-ok)
+                     tol geo-types txt-types lay-pat txt-lay
+                     geo-in cirs geo-wl geo-wa geo-l geo-a geo-pick txt-m
+                     o et ob cp n is-w lay-ok)
   (setq fp-now (list (+ (nth 0 fp) dx) (+ (nth 1 fp) dy)
                      (+ (nth 2 fp) dx) (+ (nth 3 fp) dy))
         lb-now (if lb
@@ -1086,8 +1235,11 @@
         geo-types '("LINE" "ARC" "CIRCLE" "LWPOLYLINE" "POLYLINE" "SPLINE" "ELLIPSE")
         txt-types '("TEXT" "MTEXT" "MULTILEADER")
         lay-pat   (if *hb:flat-layers* (strcase *hb:flat-layers*))
+        txt-lay   (cond (*hb:flat-txt-layer*) (*hb:flat-dest-layer*))
+        geo-in nil cirs nil
         geo-wl nil geo-wa nil geo-l nil geo-a nil txt-m nil n 0
-        *hb:flat-fallback* nil)
+        *hb:flat-fallback* nil
+        *hb:last-cut-box*  nil)
   (foreach o objs
     (if (hb:ent-vis-p o lay-map)
       (progn
@@ -1095,14 +1247,7 @@
         (cond
           ((member et geo-types)
             (if (and (setq ob (hb:bbox o)) (hb:fr-inside ob fp-now tol))
-              (progn
-                (setq lay-ok (or (null lay-pat)
-                                 (wcmatch (strcase (vla-get-Layer o)) lay-pat))
-                      is-w   (hb:white-p o lay-map))
-                (setq geo-a (cons o geo-a))
-                (if lay-ok (setq geo-l (cons o geo-l)))
-                (if is-w   (setq geo-wa (cons o geo-wa)))
-                (if (and lay-ok is-w) (setq geo-wl (cons o geo-wl))))))
+              (setq geo-in (cons o geo-in))))
           ((and (= *hb:flat* "Mat") (member et txt-types))
             ;; Mat 模式: 只复制匹配材质/厚度/数量的那行文字 (绝不复制折弯注释/图块!)
             (if (and (hb:label-p o)
@@ -1116,16 +1261,28 @@
                          (and lb-now (member et txt-types)
                               (hb:fr-inside ob lb-now (* 2.0 tol)))))
               (setq txt-m (cons o txt-m))))))))
-  ;; 图形优先级: (白线+指定图层) -> (白线+全部图层) -> (指定图层全部颜色) -> (全部图层全部颜色)
+  ;; 提取展开图内全部圆孔/圆盘, 过滤圆心 "+" 中心符号线, 并要求白色连续实线 (排除白色虚线/中心线折弯线)
+  (setq cirs (hb:collect-circles geo-in))
+  (foreach o (reverse geo-in)
+    (if (not (hb:centermark-line-p o cirs))
+      (progn
+        (setq lay-ok (or (null lay-pat)
+                         (wcmatch (strcase (vla-get-Layer o)) lay-pat))
+              is-w   (hb:white-cut-p o lay-map))
+        (setq geo-a (cons o geo-a))
+        (if lay-ok (setq geo-l (cons o geo-l)))
+        (if is-w   (setq geo-wa (cons o geo-wa)))
+        (if (and lay-ok is-w) (setq geo-wl (cons o geo-wl))))))
+  ;; 图形优先级: (白色连续线+指定图层) -> (白色连续线+全部图层) -> (指定图层全部颜色) -> (全部图层全部颜色)
   (cond
     ((and *hb:flat-white-only* geo-wl) (setq geo-pick geo-wl))
     ((and *hb:flat-white-only* geo-wa)
-      (setq geo-pick geo-wa *hb:flat-fallback* "白线不在指定图层, 已按全部图层白线复制"))
+      (setq geo-pick geo-wa *hb:flat-fallback* "白色切割线不在指定图层, 已按全部图层白色连续线复制"))
     (geo-l (setq geo-pick geo-l))
     (geo-a
       (setq geo-pick geo-a *hb:flat-fallback* (strcat "展开图不在图层 " *hb:flat-layers* ", 已按全部图层复制"))))
-  (setq lst (append geo-pick txt-m))
-  (foreach o lst
+  ;; 1) 复制 1:1 激光切割几何到 *hb:flat-dest-layer* (默认 HB_FLAT_CUT) 并累计精确 1:1 净轮廓外框
+  (foreach o geo-pick
     (setq cp (vl-catch-all-apply 'vla-Copy (list o)))
     (if (not (vl-catch-all-error-p cp))
       (progn
@@ -1134,19 +1291,44 @@
           (vl-catch-all-apply 'vla-ScaleEntity (list cp dst-pt (float sc))))
         (if *hb:flat-dest-layer*
           (vl-catch-all-apply 'vla-put-Layer (list cp *hb:flat-dest-layer*)))
+        (if (setq ob (hb:bbox cp))
+          (setq *hb:last-cut-box* (hb:box-union *hb:last-cut-box* ob)))
+        (setq n (1+ n)))))
+  ;; 2) 复制材质/厚度/数量文字到 *hb:flat-txt-layer* (默认 HB_FLAT_TXT), 与切割轮廓自动分图层
+  (foreach o txt-m
+    (setq cp (vl-catch-all-apply 'vla-Copy (list o)))
+    (if (not (vl-catch-all-error-p cp))
+      (progn
+        (vl-catch-all-apply 'vla-Move (list cp src-pt dst-pt))
+        (if (> (abs (- sc 1.0)) 0.001)
+          (vl-catch-all-apply 'vla-ScaleEntity (list cp dst-pt (float sc))))
+        (if txt-lay
+          (vl-catch-all-apply 'vla-put-Layer (list cp txt-lay)))
         (setq n (1+ n)))))
   n)
 
 ;; ==================== BOM 解析与 CSV 导出 ====================
+(defun hb:clean-thk (s / u p)
+  (setq s (hb:trim s)
+        u (strcase s))
+  (cond
+    ((and (>= (strlen u) 2) (= (substr u 1 1) "T")
+          (setq p (vl-string-search "=" u)) (<= p 3))
+      (hb:trim (substr s (+ p 2))))
+    ((and (>= (strlen u) 2) (= (substr u 1 1) "T")
+          (setq p (vl-string-search ":" u)) (<= p 3))
+      (hb:trim (substr s (+ p 2))))
+    (T s)))
+
 (defun hb:parse-label (s / p1 p2 m t1 q)
   (if (and s (/= (setq s (hb:trim s)) ""))
     (if (setq p1 (vl-string-search "/" s))
       (progn
         (setq m (hb:trim (substr s 1 p1)))
         (if (setq p2 (vl-string-search "/" s (1+ p1)))
-          (setq t1 (hb:trim (substr s (+ p1 2) (- p2 p1 1)))
+          (setq t1 (hb:clean-thk (substr s (+ p1 2) (- p2 p1 1)))
                 q  (hb:trim (substr s (+ p2 2))))
-          (setq t1 (hb:trim (substr s (+ p1 2))) q ""))
+          (setq t1 (hb:clean-thk (substr s (+ p1 2))) q ""))
         (list m t1 q))
       (list s "" ""))
     (list "" "" "")))
@@ -1223,7 +1405,8 @@
           fp     (nth 8 it)  g1     (nth 9 it)  lb     (nth 10 it)
           ltxt   (nth 11 it) lf     (nth 12 it) lf-src (nth 13 it)
           sc     (nth 14 it) warns  (nth 15 it)
-          w      (- (nth 2 bb) (nth 0 bb)))
+          w      (- (nth 2 bb) (nth 0 bb))
+          *hb:last-cut-box* nil)
     ;; 计算本图展开图(含缩放)是否宽过图框, 防止与相邻图纸横向重叠
     (if fp
       (setq cb        (hb:flat-comb fp lb)
@@ -1254,10 +1437,11 @@
             (hb:collect doc objs)
             (cond
               ((null *hb:dims*))
-              (*hb:bend* (hb:apply (* k (hb:median *hb:bend*))))
+              (*hb:bend*  (hb:apply (* k (hb:median *hb:bend*))))
+              (*hb:lbl-h* (hb:apply (* k (hb:median *hb:lbl-h*))))
               (*hb:all*
                 (hb:apply (* k (hb:median *hb:all*)))
-                (setq warns (cons "没找到折弯注释, 按图中常见字高" warns)))
+                (setq warns (cons "没找到折弯注释或材质行, 按图中常见字高" warns)))
               (T
                 (setq warns (cons "没有可参照的文字, 标注未改" warns))))))))
     ;; 在 HB_PDF_FRAME 图层画出精确图框 (不打印, 每张图各自独立尺寸)
@@ -1301,15 +1485,21 @@
             (hb:add-text ms (strcat "[检查] " w-str)
               (list (+ x left-over) (+ yl up (* 2.0 lh)) 0.0)
               (* 0.75 lh) "HB_WARN" 256)))))
-    ;; 记录 BOM 行 (折算为真实 1:1 展开尺寸)
+    ;; 记录 BOM 行 (优先直接采用已复制并还原为 1:1 的净切割轮廓实测外框 *hb:last-cut-box*)
     (setq parsed (hb:parse-label ltxt))
-    (if fp
-      (setq fw       (* (max 0.0 (- (- (nth 2 fp) (nth 0 fp)) 1.0))
-                        (if (= lf-src "near") lf 1.0))
-            fh-val   (* (max 0.0 (- (- (nth 3 fp) (nth 1 fp)) 1.0))
-                        (if (= lf-src "near") lf 1.0))
-            area-str (rtos (/ (* fw fh-val) 1000000.0) 2 4))
-      (setq fw nil fh-val nil area-str ""))
+    (cond
+      (*hb:last-cut-box*
+        (setq fw       (max 0.0 (- (nth 2 *hb:last-cut-box*) (nth 0 *hb:last-cut-box*)))
+              fh-val   (max 0.0 (- (nth 3 *hb:last-cut-box*) (nth 1 *hb:last-cut-box*)))
+              area-str (rtos (/ (* fw fh-val) 1000000.0) 2 4)))
+      (fp
+        (setq fw       (* (max 0.0 (- (- (nth 2 fp) (nth 0 fp)) 1.0))
+                          (if (= lf-src "near") lf 1.0))
+              fh-val   (* (max 0.0 (- (- (nth 3 fp) (nth 1 fp)) 1.0))
+                          (if (= lf-src "near") lf 1.0))
+              area-str (rtos (/ (* fw fh-val) 1000000.0) 2 4)))
+      (T
+        (setq fw nil fh-val nil area-str "")))
     (setq *hb:bom*
       (cons (list f
                   (nth 0 parsed) (nth 1 parsed) (nth 2 parsed)
@@ -1559,8 +1749,9 @@
   (princ))
 
 ;; ==================== 命令 3: HBFLAT 手动提取展开图 ====================
-(defun c:HBFLAT (/ *error* doc ms env sel p1 p2 fb ss i o et keep dim-lfs
-                   def-sc sc ob cb g1 src-pt dst-pt cp n fmode lay-map geo-types)
+(defun c:HBFLAT (/ *error* doc ms env sel p1 p2 fb ss i o et keep keep-geo keep-txt
+                   raw-geo cirs dim-lfs def-sc sc ob cb g1 src-pt dst-pt cp n fmode
+                   lay-map geo-types txt-lay)
   (setq doc (vla-get-ActiveDocument (vlax-get-acad-object))
         ms  (vla-get-ModelSpace doc)
         env nil
@@ -1591,7 +1782,9 @@
       (princ "\n框选要复制到图框下方的展开图 (尺寸标注会自动过滤, 并自动读取其比例): ")
       (if (setq ss (ssget))
         (progn
-          (setq keep nil dim-lfs nil lay-map (hb:layer-info doc))
+          (setq keep nil keep-geo nil keep-txt nil raw-geo nil dim-lfs nil
+                lay-map (hb:layer-info doc)
+                txt-lay (cond (*hb:flat-txt-layer*) (*hb:flat-dest-layer*)))
           (repeat (setq i (sslength ss))
             (setq i  (1- i)
                   o  (vlax-ename->vla-object (ssname ss i))
@@ -1602,11 +1795,22 @@
                 (if (and (numberp sc) (> (abs sc) 0.0001))
                   (setq dim-lfs (cons (abs sc) dim-lfs))))
               ((= fmode "Mat")
-                (if (or (and (member et geo-types) (hb:white-p o lay-map))
-                        (and (member et '("TEXT" "MTEXT" "MULTILEADER")) (hb:label-p o)))
-                  (setq keep (cons o keep))))
+                (cond
+                  ((and (member et geo-types) (hb:white-cut-p o lay-map))
+                    (setq raw-geo (cons o raw-geo)))
+                  ((and (member et '("TEXT" "MTEXT" "MULTILEADER")) (hb:label-p o))
+                    (setq keep-txt (cons o keep-txt)))))
               (T
-                (setq keep (cons o keep)))))
+                (if (member et geo-types)
+                  (setq keep-geo (cons o keep-geo))
+                  (setq keep-txt (cons o keep-txt))))))
+          (if (= fmode "Mat")
+            (progn
+              (setq cirs (hb:collect-circles raw-geo))
+              (foreach o (reverse raw-geo)
+                (if (not (hb:centermark-line-p o cirs))
+                  (setq keep-geo (cons o keep-geo))))))
+          (setq keep (append keep-geo keep-txt))
           (if (null keep)
             (princ "\n选中的对象中没有符合条件的可复制内容。")
             (progn
@@ -1624,11 +1828,12 @@
                   (setq env (hb:save-env doc))
                   (hb:unlock doc)
                   (if *hb:flat-dest-layer* (hb:ensure-layer doc *hb:flat-dest-layer* 7 T))
+                  (if *hb:flat-txt-layer*  (hb:ensure-layer doc *hb:flat-txt-layer* 3 T))
                   (setq g1     (* 0.04 (max (- (nth 2 fb) (nth 0 fb)) (- (nth 3 fb) (nth 1 fb))))
                         src-pt (vlax-3d-point (list (/ (+ (nth 0 cb) (nth 2 cb)) 2.0) (nth 3 cb) 0.0))
                         dst-pt (vlax-3d-point (list (/ (+ (nth 0 fb) (nth 2 fb)) 2.0) (- (nth 1 fb) g1) 0.0))
                         n      0)
-                  (foreach o keep
+                  (foreach o keep-geo
                     (setq cp (vl-catch-all-apply 'vla-Copy (list o)))
                     (if (not (vl-catch-all-error-p cp))
                       (progn
@@ -1638,6 +1843,16 @@
                         (if *hb:flat-dest-layer*
                           (vl-catch-all-apply 'vla-put-Layer (list cp *hb:flat-dest-layer*)))
                         (setq n (1+ n)))))
+                  (foreach o keep-txt
+                    (setq cp (vl-catch-all-apply 'vla-Copy (list o)))
+                    (if (not (vl-catch-all-error-p cp))
+                      (progn
+                        (vl-catch-all-apply 'vla-Move (list cp src-pt dst-pt))
+                        (if (> (abs (- sc 1.0)) 0.001)
+                          (vl-catch-all-apply 'vla-ScaleEntity (list cp dst-pt (float sc))))
+                        (if txt-lay
+                          (vl-catch-all-apply 'vla-put-Layer (list cp txt-lay)))
+                        (setq n (1+ n)))))
                   (hb:restore-env doc env)
                   (vla-EndUndoMark doc)
                   (princ (strcat "\n已复制 " (itoa n) " 个对象到图框下方 (缩放倍率=" (rtos sc 2 3) ")。")))
@@ -1645,5 +1860,5 @@
     (princ "\n未指定有效图框。"))
   (princ))
 
-(princ "\nHBDWG v10 已加载: HBDWG 批量合并(图框底对齐+展开图顶对齐), HBPP 手动匹配字高, HBFLAT 手动提取展开图。")
+(princ "\nHBDWG v12 已加载: HBDWG 批量合并(图框底对齐+纯净1:1展开图分层顶对齐), HBPP 手动匹配字高, HBFLAT 手动提取展开图。")
 (princ)

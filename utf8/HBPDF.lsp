@@ -1,7 +1,13 @@
-﻿;;; HBPDF.lsp  v8
+﻿;;; HBPDF.lsp  v9
 ;;; Command / 命令: HBPDF
-;;; 自动识别模型空间里的图框, 免 Python 原生直出一份高清纯黑白 A4 多页 PDF (也支持逐页独立 PDF)。
+;;; 自动识别模型空间里的图框, 免 Python 原生直出一份高清纯黑白 A4 多页 PDF (带真实零件名书签, 也支持逐页独立 PDF)。
 ;;; 适用: AutoCAD (自动优先使用 "AutoCAD PDF (High Quality Print).pc3", 回退 "DWG To PDF.pc3")
+;;;
+;;; v9 重点升级 (与 HBDWG v12 & SolidWorks 钣金插件 v3.7 协同升级):
+;;;   1. 图框识别与手动收紧自动免疫下方 1:1 展开图图层 (HB_FLAT_CUT / HB_FLAT_TXT): 彻底杜绝宽高比接近图幅的
+;;;      矩形平板 1:1 展开图在 Auto 模式下被误判成图框, 或在 Manual 模式下把框边拉到下方展开图。
+;;;   2. 多页 PDF 自动生成真实零件名书签: 自动读取 HBDWG 写在每个图框左上方的零件名标题, 原生直出多页 PDF 时
+;;;      每页书签显示为 "001_零件名" (代替原先笼统的 Page_001), 红框预览时同步列出每页对应的零件名。
 ;;;
 ;;; v8 重点升级 (针对 A4 纯黑白高清出图需求):
 ;;;   1. 默认锁定 A4 无边距满幅纸张 (ISO_full_bleed_A4, 硬件边距 0mm), 彻底解决按 1:20 等比例放大的
@@ -101,14 +107,14 @@
         ys (list (cadr p1) (cadr p2) (cadr p3) (cadr p4)))
   (list (apply 'min xs) (apply 'min ys) (apply 'max xs) (apply 'max ys)))
 
-;; 缓存有效可见图层 (跳过关闭、冻结、Defpoints、HB_WARN、HB_PDF_FRAME)
+;; 缓存有效可见图层 (跳过关闭、冻结、Defpoints、HB_WARN、HB_PDF_FRAME、HB_FLAT_CUT、HB_FLAT_TXT)
 (defun hp:layer-vis-map (doc / res l nm vis)
   (vlax-for l (vla-get-Layers doc)
     (setq nm  (strcase (vla-get-Name l))
           vis (and (= (vla-get-LayerOn l) :vlax-true)
                    (= (vla-get-Freeze l) :vlax-false)
                    (/= nm "DEFPOINTS")
-                   (not (wcmatch nm "HB_PDF_FRAME,HB_WARN"))))
+                   (not (wcmatch nm "HB_PDF_FRAME,HB_WARN,HB_FLAT_CUT,HB_FLAT_TXT"))))
     (setq res (cons (cons nm vis) res)))
   res)
 
@@ -391,7 +397,7 @@
         (setq i   (1- i)
               e   (ssname ss i)
               lay (strcase (cdr (assoc 8 (entget e)))))
-        (if (not (wcmatch lay "HB_WARN,HB_PDF_FRAME,DEFPOINTS"))
+        (if (not (wcmatch lay "HB_WARN,HB_PDF_FRAME,HB_FLAT_CUT,HB_FLAT_TXT,DEFPOINTS"))
           (if (setq b (hp:ent-bbox e))
             (setq x1 (if x1 (min x1 (nth 0 b)) (nth 0 b))
                   y1 (if y1 (min y1 (nth 1 b)) (nth 1 b))
@@ -665,6 +671,54 @@
 (defun hp:pad (n)
   (strcat (if (< n 100) "0" "") (if (< n 10) "0" "") (itoa n)))
 
+;; 清洗 DSD 书签名禁用字符, 保留中英文、数字与常见连字符
+(defun hp:clean-bm (s / i n ch code out)
+  (if (null s) ""
+    (progn
+      (setq s   (vl-string-trim " \t\r\n" s)
+            n   (strlen s)
+            i   1
+            out "")
+      (while (and (<= i n) (< (strlen out) 48))
+        (setq ch   (substr s i 1)
+              code (ascii ch)
+              i    (1+ i))
+        (if (or (< code 32)
+                (vl-string-search ch "[]=/\\:*?\"<>|;,"))
+          (setq out (strcat out "_"))
+          (setq out (strcat out ch))))
+      (vl-string-trim " _" out))))
+
+;; 读取 HBDWG 放在图框正上方的零件文件名 (跳过 HB_WARN 等辅助层)
+(defun hp:frame-title (f / fh ss i e d lay o s b dy best-dy best-s)
+  (setq fh      (max 1.0 (- (nth 3 f) (nth 1 f)))
+        best-dy 1e99
+        best-s  nil)
+  (if (setq ss (vl-catch-all-apply 'ssget
+                 (list "_C"
+                       (list (nth 0 f) (+ (nth 3 f) (* 0.002 fh)))
+                       (list (nth 2 f) (+ (nth 3 f) (* 0.16 fh)))
+                       '((0 . "TEXT") (410 . "Model")))))
+    (if (and ss (not (vl-catch-all-error-p ss)))
+      (repeat (setq i (sslength ss))
+        (setq i   (1- i)
+              e   (ssname ss i)
+              d   (entget e)
+              lay (strcase (cdr (assoc 8 d))))
+        (if (not (wcmatch lay "HB_WARN,HB_PDF_FRAME,HB_FLAT_CUT,HB_FLAT_TXT,DEFPOINTS"))
+          (progn
+            (setq o (vlax-ename->vla-object e)
+                  s (hp:get o "TextString")
+                  b (hp:bbox o))
+            (if (and s b
+                     (>= (nth 1 b) (- (nth 3 f) (* 0.01 fh)))
+                     (/= (setq s (hp:clean-bm s)) ""))
+              (progn
+                (setq dy (abs (- (nth 1 b) (nth 3 f))))
+                (if (< dy best-dy)
+                  (setq best-dy dy best-s s)))))))))
+  best-s)
+
 ;; ==================== 免 Python 原生直出单个多页 PDF (-PUBLISH + DSD) ====================
 (defun hp:clean-temp-pcs (doc / pcs lst o)
   (setq pcs (vla-get-PlotConfigurations doc)
@@ -675,18 +729,19 @@
   (foreach o lst
     (vl-catch-all-apply 'vla-Delete (list o))))
 
-;; 写出 AutoCAD 官方 DSD 文件 (Type=6 = Multi-sheet PDF, 2400 DPI 矢量分辨率)
-(defun hp:write-dsd (dsd-path dwg-path setups out-pdf out-dir / fh i nm)
+;; 写出 AutoCAD 官方 DSD 文件 (Type=6 = Multi-sheet PDF, 2400 DPI 矢量分辨率, 支持零件名书签)
+;; setups 元素为 (setup-name . bookmark-sheet-name)
+(defun hp:write-dsd (dsd-path dwg-path setups out-pdf out-dir / fh item nm bm)
   (if (setq fh (open dsd-path "w"))
     (progn
       (write-line "[DWF6Version]" fh)
       (write-line "Ver=1" fh)
       (write-line "[DWF6MinorVersion]" fh)
       (write-line "MinorVer=1" fh)
-      (setq i 0)
-      (foreach nm setups
-        (setq i (1+ i))
-        (write-line (strcat "[DWF6Sheet:Page_" (hp:pad i) "]") fh)
+      (foreach item setups
+        (setq nm (car item)
+              bm (cdr item))
+        (write-line (strcat "[DWF6Sheet:" bm "]") fh)
         (write-line (strcat "DWG=" dwg-path) fh)
         (write-line "Layout=Model" fh)
         (write-line (strcat "Setup=" nm) fh)
@@ -735,7 +790,7 @@
 
 ;; 执行原生 -PUBLISH 直出多页 PDF; 成功返回 out-pdf 路径, 失败返回 nil
 (defun hp:publish-multi (doc fr out-pdf paper-mode margin-pct pc3 / dwg-path pcs
-                         i f nm pc r setups dsd-path out-dir old-fd old-col old-cmd ok)
+                         i f nm title bm pc r setups dsd-path out-dir old-fd old-col old-cmd ok)
   (setq dwg-path (vla-get-FullName doc)
         pcs      (vla-get-PlotConfigurations doc)
         out-dir  (vl-filename-directory out-pdf)
@@ -748,15 +803,17 @@
       (if (findfile out-pdf) (vl-file-delete out-pdf))
       (setq i 0)
       (foreach f fr
-        (setq i  (1+ i)
-              nm (strcat "HB_PS_" (hp:pad i))
-              pc (vl-catch-all-apply 'vla-add (list pcs nm :vlax-true)))
+        (setq i     (1+ i)
+              nm    (strcat "HB_PS_" (hp:pad i))
+              title (hp:frame-title f)
+              bm    (if title (strcat (hp:pad i) "_" title) (strcat "Page_" (hp:pad i)))
+              pc    (vl-catch-all-apply 'vla-add (list pcs nm :vlax-true)))
         (if (not (vl-catch-all-error-p pc))
           (progn
             (setq r (hp:apply-cfg pc f paper-mode margin-pct pc3))
             (if (car r)
               (progn
-                (setq setups (cons nm setups))
+                (setq setups (cons (cons nm bm) setups))
                 (if (= i 1)
                   (princ (strcat "\n驱动: " pc3 " | 纸张: " (cdr r)))))))))
       (setq setups (reverse setups))
@@ -838,7 +895,7 @@
 
 ;; ==================== 主命令: HBPDF ====================
 (defun c:HBPDF (/ *error* doc acad lay plt pc3 hb-fr mode p1 p2 i fr n dir ok bad
-                  file bg fd col cmd k f out-mode paper margin-in lw-in lw
+                  file bg fd col cmd k f ft out-mode paper margin-in lw-in lw
                   bwsave m-ans dir-clean save-dwg out-pdf pub-res mname rgb-cnt)
   (setq acad   (vlax-get-acad-object)
         doc    (vla-get-ActiveDocument acad)
@@ -913,14 +970,16 @@
       (setq i 0)
       (princ (strcat "\n识别到 " (itoa n) " 个图框 (红框预览):"))
       (foreach f fr
-        (setq i (1+ i))
+        (setq i  (1+ i)
+              ft (hp:frame-title f))
         (grdraw (list (nth 0 f) (nth 1 f)) (list (nth 2 f) (nth 1 f)) 1)
         (grdraw (list (nth 2 f) (nth 1 f)) (list (nth 2 f) (nth 3 f)) 1)
         (grdraw (list (nth 2 f) (nth 3 f)) (list (nth 0 f) (nth 3 f)) 1)
         (grdraw (list (nth 0 f) (nth 3 f)) (list (nth 0 f) (nth 1 f)) 1)
         (princ (strcat "\n  [" (hp:pad i) "] "
                        (rtos (- (nth 2 f) (nth 0 f)) 2 1) " x "
-                       (rtos (- (nth 3 f) (nth 1 f)) 2 1))))
+                       (rtos (- (nth 3 f) (nth 1 f)) 2 1)
+                       (if ft (strcat "  (" ft ")") ""))))
       (initget "Yes No")
       (setq k (cond ((getkword "\n红框是否准确, 开始导出纯黑白 PDF? [Yes是/No否] <Yes>: ")) ("Yes")))
       (redraw)
@@ -1035,5 +1094,5 @@
             (princ "\n已取消导出。"))))))
   (princ))
 
-(princ "\nHBPDF v8 已加载 (默认高清纯黑白 A4 无边距 + 免Python原生直出多页PDF), 输入 HBPDF 运行。")
+(princ "\nHBPDF v9 已加载 (默认高清纯黑白 A4 无边距 + 零件名书签 + 免Python原生直出多页PDF), 输入 HBPDF 运行。")
 (princ)

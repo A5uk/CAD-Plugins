@@ -1,9 +1,20 @@
 # Changelog / 更新日志
 
-`HBDWG` v1–v7 and `HBPDF` v1–v5 were developed with Claude in December 2026. `HBDWG` v8–v10 and `HBPDF` v6–v8 were iterated with Gemini and verified in live AutoCAD sessions.
-`HBDWG` v1–v7 与 `HBPDF` v1–v5 由 Claude 于 2026 年 12 月编写；`HBDWG` v8–v10 与 `HBPDF` v6–v8 由 Gemini 根据真实 AutoCAD 实测反馈持续迭代完善。
+`HBDWG` v1–v7 and `HBPDF` v1–v5 were developed with Claude in December 2026. `HBDWG` v8–v12 and `HBPDF` v6–v9 were iterated with Gemini / Antigravity, verified in live AutoCAD sessions, and co-optimized end-to-end with `SheetMetalAutoDrawAddin` v3.7.
+`HBDWG` v1–v7 与 `HBPDF` v1–v5 由 Claude 于 2026 年 12 月编写；`HBDWG` v8–v12 与 `HBPDF` v6–v9 由 Gemini / Antigravity 根据真实 AutoCAD 实测反馈持续迭代，并与 SolidWorks 钣金自动出图插件 `SheetMetalAutoDrawAddin` v3.7 完成双端协同打通。
 
 ## HBDWG.lsp
+
+### v12
+- **Co-optimized** with `SheetMetalAutoDrawAddin` v3.7: checks effective linetype across both entity and layer (`hb:eff-ltype` / `hb:cont-p`) so white `CENTER` / `DASHED` / `PHANTOM` bend lines from SolidWorks are never copied into the 1:1 laser-cutting flat pattern below the frame (while keeping upper engineering frames untouched). 与 SolidWorks 钣金自动出图插件 v3.7 双端协同优化：新增实体+图层双重有效线型判定，彻底过滤 SolidWorks 导出的白色虚线/中心线折弯线，确保下方 1:1 激光展开图无折弯线混入（上方工程图框原样保留）。
+- **Added** circular-hole `+` centermark crosshair filtering (`hb:centermark-line-p`) in both `HBDWG` and `HBFLAT` (`Mat` mode), preventing SolidWorks continuous white centermarks inside holes from causing extra laser pierces in CypCut. 新增圆孔/圆盘圆心 `+` 中心符号线几何识别过滤（含中心十字与穿出圆周的延伸短线），杜绝激光切割软件产生多余穿孔。
+- **Added** automatic layer separation below frames: 1:1 cutting contours are placed on `HB_FLAT_CUT` (White, Continuous) and material/thickness/quantity text on `HB_FLAT_TXT` (Green), allowing one-click layer import in laser software as well as one-drag window selection. 图框下方自动分图层：1:1 切割轮廓归入 `HB_FLAT_CUT` 图层（白线），材质行归入 `HB_FLAT_TXT` 图层（绿字），既可一拉框选，也可在激光软件中按 `HB_FLAT_CUT` 图层一键只导切割线。
+- **Improved** multi-line `FlatMetaNote` parsing (`hb:extract-label-line`), zero-text 2-view flat-plate fallback (`<= 2` view clusters or `"激光下料"` process keyword), `TextOverride` preservation across style switching (`hb:fix-dim`), and exact `1:1` copied-contour bounding-box measurement (`*hb:last-cut-box*`) for `HBDWG_BOM.csv`. 支持首行带零件名的双行材质注释解析、无材质行 2 视图平板兜底识别、尺寸样式切换强保护自定义前缀（如 `4-Phi5.2` / `腰孔`），以及 `HBDWG_BOM.csv` 直接采用 1:1 净切割轮廓实测宽高。
+
+### v11
+- **Fixed** unbent flat-plate drawings (2-view drawings without bend notes): dimension text height now prioritizes the material/thickness/quantity line height (`*hb:lbl-h*`) when no bend notes exist (instead of falling back to all-text median diluted by small title-block labels), and suppresses false-positive `HB_WARN` boxes on valid flat-plate drawings. 适配无折弯平面件（无折弯注释 2 视图）：无折弯注释但存在“材质/厚度/数量”行时，标注字高优先跟随材质行字高（避免被标题栏小表头文字拉小），且不再误报 `HB_WARN` 洋红异常框。
+- **Improved** 1:1 scale-factor sampling (`hb:flat-find`): prioritizes dimensions directly touching the flat pattern (`<= 6%` span) before falling back to the wider neighborhood, preventing adjacent independent-scale section views (`A-A` / `B-B`) from skewing the flat-pattern 1:1 scale median. 优化 1:1 比例因子采样：优先取紧贴展开图自身（6% 跨度内）的标注比例因子，杜绝邻近独立放大剖视图串扰中位数。
+- **Improved** `HBDWG_BOM.csv` thickness parsing: automatically strips leading `T=` / `T:` prefixes (e.g. `T=1.5mm` -> `1.5mm`). 优化 `HBDWG_BOM.csv` 板厚列解析：自动去除 `T=` 前缀。
 
 ### v10
 - **Fixed** flat-pattern recognition on unbent flat laser-cut parts (e.g. curved plates with 2D view + 3D isometric view): replaced flat label distance bonus with continuous distance + horizontal alignment (X-overlap) scoring, added nearby-dimension and 2D circle/orthogonal-edge bonuses, and penalized 3D isometric projections (ellipses/splines without true circles), preventing the 3D isometric view from being copied instead of the 2D flat view. 修复无折弯平板零件误抓 3D 等轴测图问题：改用材质行精确距离 + 水平正对重叠加分，增加附近尺寸标注与 2D 真圆/正交边加分，并对含椭圆/样条且无真圆的 3D 等轴测投影扣分，稳抓 2D 展开视图。
@@ -55,6 +66,10 @@
 - Known issue: name collisions (fixed in v2). 已知问题：同名冲突（v2 修复）。
 
 ## HBPDF.lsp
+
+### v9
+- **Improved** standalone `Auto` frame detection and `Manual` frame tightening to ignore `HB_FLAT_CUT` and `HB_FLAT_TXT` layers, ensuring rectangular 1:1 flat plates placed below frames can never be misdetected as drawing frames. 图框自动识别与手动框收紧自动排除 `HB_FLAT_CUT` 与 `HB_FLAT_TXT` 图层，彻底杜绝图框下方的矩形 1:1 平板展开图被误识别为图框。
+- **Added** real part-name PDF bookmarks (`001_零件名`) in native `-PUBLISH` multi-page PDF output (`hp:frame-title`) by reading the filename title placed above each frame by `HBDWG` (and displaying it during the red-box preview). 原生多页 PDF 直出自动读取每个图框上方的零件名标题，生成 `001_零件名` 书签（红框预览时同步显示每页对应的零件名）。
 
 ### v8
 - **Changed** default paper size to borderless `A4` (`ISO_full_bleed_A4`, auto portrait/landscape) so scaled A4 drawings (e.g. 1:20) are never mis-selected as A0 (which diluted lineweights in full-page view); default minimum lineweight tuned to `0.20` mm. 默认纸张锁定无边距满幅 `A4`（自动区分横竖版），彻底解决 1:20 等大比例 A4 图被误判成 A0 导致全屏预览线条发虚的问题；默认最小线宽调优为 `0.20` mm。
